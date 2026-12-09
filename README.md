@@ -36,4 +36,4 @@ Screen capture and annotation code were adapted from [T3Shot](https://github.com
 
 ## License
 
-[BSD Zero Clause License (0BSD)](LICENSE).
+[MIT License](LICENSE).
