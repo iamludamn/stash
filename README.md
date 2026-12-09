@@ -33,3 +33,7 @@ Stash stores notes and Shelf items in `~/Library/Application Support/Stash/stash
 Run `swift test` to check local storage and undo behavior. See [CONTRIBUTING.md](CONTRIBUTING.md) for build checks and issue reporting.
 
 Screen capture and annotation code were adapted from [T3Shot](https://github.com/iamludamn/t3shot).
+
+## License
+
+[BSD Zero Clause License (0BSD)](LICENSE).
