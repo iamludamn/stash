@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Stash — Minimal Floating Window</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif);
+    color: var(--foreground, #18181b);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
+
+  .stage {
+    width: 100%;
+    padding: 16px 0 6px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  /* Frameless, monochrome, macOS floating NSPanel */
+  .window {
+    width: 100%;
+    max-width: 392px;
+    background: var(--popover, var(--card, #ffffff));
+    border: 1px solid var(--border, rgba(128, 128, 128, 0.28));
+    border-radius: 12px;
+    box-shadow:
+      0 20px 50px rgba(0, 0, 0, 0.18),
+      0 2px 10px rgba(0, 0, 0, 0.08);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* Whisper drag pill at very top — zero titlebar chrome */
+  .drag-bar {
+    display: flex;
+    justify-content: center;
+    padding: 8px 0 2px 0;
+  }
+
+  .drag-pill {
+    width: 28px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--border, rgba(128, 128, 128, 0.35));
+  }
+
+  /* Continuous scrollable scratchpad/queue surface */
+  .sheet {
+    padding: 4px 8px 10px 8px;
+    max-height: 380px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  /* Inline # section header (Copper-style) */
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 8px 4px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted-foreground, #71717a);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    user-select: none;
+  }
+
+  .section-head:first-child {
+    padding-top: 4px;
+  }
+
+  .section-clear {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #71717a);
+    font-size: 10.5px;
+    cursor: pointer;
+    padding: 1px 4px;
+    border-radius: 4px;
+    opacity: 0.7;
+  }
+
+  .section-clear:hover {
+    opacity: 1;
+    color: var(--foreground, #18181b);
+  }
+
+  /* Minimal item row */
+  .row {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 6px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 0.1s;
+  }
+
+  .row:hover {
+    background: var(--secondary, rgba(128, 128, 128, 0.1));
+  }
+
+  .row.done .row-body {
+    opacity: 0.42;
+    text-decoration: line-through;
+  }
+
+  /* Minimal monochrome checkbox */
+  .check {
+    width: 14px;
+    height: 14px;
+    margin-top: 3px;
+    border-radius: 4px;
+    border: 1.5px solid color-mix(in srgb, var(--foreground, #18181b) 28%, transparent);
+    background: transparent;
+    flex-shrink: 0;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    transition: border-color 0.12s, background 0.12s;
+  }
+
+  .check:hover {
+    border-color: var(--foreground, #18181b);
+  }
+
+  .row.done .check {
+    background: var(--foreground, #18181b);
+    border-color: var(--foreground, #18181b);
+    color: var(--background, #ffffff);
+  }
+
+  .check svg {
+    width: 9px;
+    height: 9px;
+    display: none;
+  }
+
+  .row.done .check svg {
+    display: block;
+  }
+
+  .row-body {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    line-height: 1.48;
+    color: var(--foreground, #18181b);
+    word-break: break-word;
+  }
+
+  .row-body code {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11.5px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--code-background, rgba(128, 128, 128, 0.14));
+  }
+
+  .row-quote {
+    margin-top: 4px;
+    padding-left: 8px;
+    border-left: 2px solid var(--border, rgba(128, 128, 128, 0.35));
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--muted-foreground, #71717a);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* Hover-only whisper actions (overlaid on right so text uses full width) */
+  .row-actions {
+    position: absolute;
+    right: 6px;
+    top: 5px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding-left: 10px;
+    border-radius: 5px;
+    background: var(--secondary, rgba(128, 128, 128, 0.95));
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.1s;
+  }
+
+  .row:hover .row-actions,
+  .row.copied .row-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .act {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #71717a);
+    font-size: 11px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    cursor: pointer;
+    line-height: 1.3;
+  }
+
+  .act:hover {
+    color: var(--foreground, #18181b);
+    background: var(--card, rgba(128, 128, 128, 0.14));
+  }
+
+  .copied-label {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    color: var(--foreground, #18181b);
+    padding: 2px 4px;
+  }
+
+  /* Bottom seamless composer */
+  .composer {
+    border-top: 1px solid var(--border, rgba(128, 128, 128, 0.2));
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .composer input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    outline: none;
+    font-size: 13px;
+    color: var(--foreground, #18181b);
+  }
+
+  .composer input::placeholder {
+    color: var(--muted-foreground, #71717a);
+    opacity: 0.72;
+  }
+
+  .enter-hint {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    color: var(--muted-foreground, #71717a);
+    opacity: 0.6;
+    user-select: none;
+  }
+
+  /* Subtle external prototype hint below the floating window */
+  .proto-foot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--muted-foreground, #71717a);
+  }
+
+  .sim-trigger {
+    border: 1px solid var(--border, rgba(128, 128, 128, 0.28));
+    background: transparent;
+    color: var(--muted-foreground, #71717a);
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: color 0.12s, border-color 0.12s;
+  }
+
+  .sim-trigger:hover {
+    color: var(--foreground, #18181b);
+    border-color: var(--foreground, #18181b);
+  }
+
+  @keyframes flashIn {
+    from { opacity: 0; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .row.fresh {
+    animation: flashIn 0.18s ease-out;
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="window" id="win">
+    <div class="drag-bar"><div class="drag-pill"></div></div>
+
+    <div class="sheet" id="sheet"></div>
+
+    <form class="composer" id="composer">
+      <input
+        id="input"
+        type="text"
+        placeholder="记一句，#分组，或粘贴上下文…"
+        autocomplete="off"
+      />
+      <span class="enter-hint">↵</span>
+    </form>
+  </div>
+
+  <div class="proto-foot">
+    <button type="button" class="sim-trigger" id="simShift">⇧⇧ 模拟划词捕获</button>
+    <span>点击条目复制 · 勾选即完成 · 输入 <code># 名称</code> 新建分组</span>
+  </div>
+</div>
+
+<script>
+  const CAPTURE_SAMPLES = [
+    {
+      text: '为什么 `refreshToken()` 在并发 401 时触发了两次？加个 single-flight 锁',
+      quote: 'if (res.status === 401 && !req._retried) {\n  const next = await refreshToken();\n}'
+    },
+    {
+      text: '排查 Safari 下 `Date.parse("2026-12-08 14:20:00")` 返回 NaN',
+      quote: 'RangeError: Invalid time value at formatRelativeTime (date.ts:19)'
+    },
+    {
+      text: '看下 MCP Resources 能不能直接暴露 `stash://active`',
+      quote: 'notifications/resources/list_changed — modelcontextprotocol.io'
+    }
+  ];
+
+  let captureIdx = 0;
+
+  let sections = [
+    {
+      id: 'sec-1',
+      name: 'api-core',
+      items: [
+        {
+          id: 1,
+          text: '把 `retry.ts:42` 的固定 1s 延迟改成指数退避 + jitter',
+          quote: 'await sleep(1000); // TODO: exponential backoff',
+          done: false
+        },
+        {
+          id: 2,
+          text: '给 Stripe webhook 补 `event_id` 幂等校验单测，防止 processing 状态重复入账',
+          quote: '',
+          done: false
+        },
+        {
+          id: 3,
+          text: '列表触底偶发发出两次 `/v1/items?cursor=c_892`，检查 IntersectionObserver 防抖',
+          quote: '',
+          done: false
+        }
+      ]
+    },
+    {
+      id: 'sec-2',
+      name: 'memory',
+      items: [
+        {
+          id: 4,
+          text: '生产只读查询禁止 `SELECT *`，PII 字段走 `mask_pii()`，默认 `LIMIT 100`',
+          quote: '',
+          done: false
+        },
+        {
+          id: 5,
+          text: '升级 zod v4 后修掉 `safeParse` 的类型报错',
+          quote: '',
+          done: true
+        }
+      ]
+    }
+  ];
+
+  let nextId = 10;
+  let copiedId = null;
+  let freshId = null;
+  let lastShiftTime = 0;
+
+  function renderInline(str) {
+    const escaped = String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+    return escaped.replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+
+  function esc(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function render() {
+    const sheet = document.getElementById('sheet');
+    const html = sections.map((sec, sIdx) => {
+      const hasDone = sec.items.some(i => i.done);
+      const rows = sec.items.map(item => `
+        <div class="row ${item.done ? 'done' : ''} ${copiedId === item.id ? 'copied' : ''} ${freshId === item.id ? 'fresh' : ''}" data-sec="${sec.id}" data-id="${item.id}">
+          <button type="button" class="check" data-toggle="${item.id}" aria-label="完成">
+            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="2.5 6.5 5 9 9.5 3.5"></polyline>
+            </svg>
+          </button>
+          <div class="row-body">
+            <div>${renderInline(item.text)}</div>
+            ${item.quote ? `<div class="row-quote">${esc(item.quote)}</div>` : ''}
+          </div>
+          <div class="row-actions">
+            ${copiedId === item.id
+              ? `<span class="copied-label">Copied</span>`
+              : `<button type="button" class="act" data-copy="${item.id}">Copy</button>
+                 <button type="button" class="act" data-del="${item.id}" aria-label="删除">×</button>`}
+          </div>
+        </div>
+      `).join('');
+
+      return `
+        <div class="section-head">
+          <span># ${esc(sec.name)}</span>
+          ${hasDone ? `<button type="button" class="section-clear" data-clear="${sec.id}">清除已完成</button>` : ''}
+        </div>
+        ${rows}
+      `;
+    }).join('');
+
+    sheet.innerHTML = html;
+
+    sheet.querySelectorAll('[data-toggle]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = Number(btn.dataset.toggle);
+        for (const sec of sections) {
+          const it = sec.items.find(i => i.id === id);
+          if (it) { it.done = !it.done; break; }
+        }
+        render();
+      });
+    });
+
+    sheet.querySelectorAll('[data-del]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = Number(btn.dataset.del);
+        for (const sec of sections) {
+          sec.items = sec.items.filter(i => i.id !== id);
+        }
+        sections = sections.filter(s => s.items.length > 0 || sections.length === 1);
+        render();
+      });
+    });
+
+    sheet.querySelectorAll('[data-clear]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sec = sections.find(s => s.id === btn.dataset.clear);
+        if (sec) sec.items = sec.items.filter(i => !i.done);
+        render();
+      });
+    });
+
+    sheet.querySelectorAll('.row').forEach(row => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('[data-toggle]') || e.target.closest('[data-del]')) return;
+        const id = Number(row.dataset.id);
+        copyItem(id);
+      });
+    });
+  }
+
+  function copyItem(id) {
+    let found = null;
+    for (const sec of sections) {
+      const it = sec.items.find(i => i.id === id);
+      if (it) { found = it; break; }
+    }
+    if (!found) return;
+    const payload = found.quote ? `${found.text}\n\n${found.quote}` : found.text;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(payload).catch(() => {});
+    }
+    copiedId = id;
+    render();
+    clearTimeout(window._copyTimer);
+    window._copyTimer = setTimeout(() => {
+      copiedId = null;
+      render();
+    }, 1100);
+  }
+
+  function pushCapture(text, quote = '') {
+    const clean = text.trim();
+    if (!clean) return;
+
+    if (clean.startsWith('#')) {
+      const name = clean.replace(/^#+\s*/, '').trim();
+      if (!name) return;
+      sections.unshift({ id: 'sec-' + (nextId++), name, items: [] });
+      render();
+      document.getElementById('sheet').scrollTop = 0;
+      return;
+    }
+
+    if (sections.length === 0) {
+      sections.push({ id: 'sec-default', name: 'stash', items: [] });
+    }
+    const id = nextId++;
+    sections[0].items.unshift({ id, text: clean, quote, done: false });
+    freshId = id;
+    render();
+    document.getElementById('sheet').scrollTop = 0;
+    setTimeout(() => { freshId = null; }, 240);
+  }
+
+  document.getElementById('composer').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const inp = document.getElementById('input');
+    pushCapture(inp.value);
+    inp.value = '';
+  });
+
+  function simulateDoubleShiftCapture() {
+    const sample = CAPTURE_SAMPLES[captureIdx % CAPTURE_SAMPLES.length];
+    captureIdx++;
+    pushCapture(sample.text, sample.quote);
+  }
+
+  document.getElementById('simShift').addEventListener('click', simulateDoubleShiftCapture);
+
+  // Real double-tap Shift listener
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Shift' && !e.repeat) {
+      const now = Date.now();
+      if (now - lastShiftTime < 340) {
+        lastShiftTime = 0;
+        simulateDoubleShiftCapture();
+      } else {
+        lastShiftTime = now;
+      }
+    }
+  });
+
+  render();
+</script>
+</body>
+</html>
