@@ -1,0 +1,23 @@
+name: Bug report
+description: Report a reproducible problem with Stash
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include your macOS version, Stash version or commit, and the target app if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Remove personal text and screenshots before sharing.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+    validations:
+      required: true

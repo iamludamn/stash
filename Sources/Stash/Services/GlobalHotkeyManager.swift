@@ -1,0 +1,416 @@
+import AppKit
+@preconcurrency import ApplicationServices
+import Carbon.HIToolbox
+import Foundation
+import Observation
+
+enum HotkeyAction: UInt32, CaseIterable, Identifiable {
+    case smartCapture = 1
+    case togglePanel
+
+    var id: UInt32 { rawValue }
+    var defaultsKey: String { "stash.hotkey.\(self)" }
+
+    var title: String {
+        switch self {
+        case .smartCapture: "Smart Capture"
+        case .togglePanel: "Show / Hide Stash"
+        }
+    }
+
+    var defaultLabel: String {
+        switch self {
+        case .smartCapture: "Left Shift + Right Shift"
+        case .togglePanel: "Right Shift × 2"
+        }
+    }
+}
+
+struct KeyCombination: Codable {
+    let keyCode: UInt32
+    let modifiers: UInt32
+    let label: String
+
+    init?(event: NSEvent) {
+        let flags = event.modifierFlags
+        guard !flags.intersection([.command, .control, .option]).isEmpty else { return nil }
+
+        let parts: [(NSEvent.ModifierFlags, Int, String)] = [
+            (.control, controlKey, "⌃"), (.option, optionKey, "⌥"),
+            (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘")
+        ]
+        let active = parts.filter { flags.contains($0.0) }
+        keyCode = UInt32(event.keyCode)
+        modifiers = active.reduce(0) { $0 | UInt32($1.1) }
+        let specialKeys: [Int: String] = [
+            kVK_Space: "Space", kVK_Return: "↩", kVK_ANSI_KeypadEnter: "⌤", kVK_Tab: "⇥",
+            kVK_Escape: "Esc", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
+            kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
+            kVK_Home: "Home", kVK_End: "End", kVK_PageUp: "Page Up", kVK_PageDown: "Page Down"
+        ]
+        let character = event.charactersIgnoringModifiers?.unicodeScalars.first
+        let functionNumber = character.map { Int($0.value) - NSF1FunctionKey + 1 } ?? 0
+        let key: String
+        if let special = specialKeys[Int(keyCode)] {
+            key = special
+        } else if (1...20).contains(functionNumber) {
+            key = "F\(functionNumber)"
+        } else if let character, !CharacterSet.controlCharacters.contains(character),
+                  !CharacterSet.illegalCharacters.contains(character) {
+            key = String(character).uppercased()
+        } else {
+            return nil
+        }
+        label = active.map(\.2).joined() + key
+    }
+
+    func matches(_ other: Self) -> Bool {
+        keyCode == other.keyCode && modifiers == other.modifiers
+    }
+}
+
+@MainActor
+@Observable
+final class GlobalHotkeyManager {
+    private struct Registration {
+        let key: KeyCombination
+        let reference: EventHotKeyRef
+    }
+
+    private static let signature: OSType = 0x53747368 // Stsh
+    private let defaults: UserDefaults
+    private var registrations: [HotkeyAction: Registration] = [:]
+    private var eventHandler: EventHandlerRef?
+    private var pressedHotkeys: Set<HotkeyAction> = []
+    private(set) var recordingAction: HotkeyAction?
+    private(set) var settingsMessage: String?
+
+    private var globalFlagsMonitor: Any?
+    private var localFlagsMonitor: Any?
+    private var globalInterruptMonitor: Any?
+    private var localInterruptMonitor: Any?
+
+    // Device-dependent shift bitmasks from IOKit/AppKit
+    private static let leftShiftMask: UInt = 0x0000_0002
+    private static let rightShiftMask: UInt = 0x0000_0004
+
+    private var leftShiftDown: Bool = false
+    private var rightShiftDown: Bool = false
+    private var bothShiftsLatched: Bool = false
+
+    private var rightPressStartTime: TimeInterval = 0
+    private var currentRightPressInterrupted: Bool = false
+    private var lastCleanRightTapTime: TimeInterval = 0
+    private var interruptedSinceLastTap: Bool = false
+
+    private let maxSingleTapDuration: TimeInterval = 0.35
+    private let doubleTapWindow: TimeInterval = 0.36
+
+    /// Left Shift + Right Shift simultaneously -> Smart Capture (selection, input draft, or screenshot)
+    var onSmartCapture: (() -> Void)?
+    /// Double-tap Right Shift -> Summon / hide Stash without stealing focus
+    var onTogglePanel: (() -> Void)?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func shortcut(for action: HotkeyAction) -> KeyCombination? {
+        registrations[action]?.key
+    }
+
+    func shortcutLabel(for action: HotkeyAction) -> String {
+        shortcut(for: action)?.label ?? action.defaultLabel
+    }
+
+    func hasSavedShortcut(for action: HotkeyAction) -> Bool {
+        shortcut(for: action) != nil || defaults.data(forKey: action.defaultsKey) != nil
+    }
+
+    func beginRecording(_ action: HotkeyAction) {
+        markInterrupted()
+        settingsMessage = nil
+        recordingAction = action
+    }
+
+    func cancelRecording() {
+        if recordingAction != nil { settingsMessage = nil }
+        recordingAction = nil
+        markInterrupted()
+    }
+
+    func recordKey(_ event: NSEvent) {
+        guard let action = recordingAction, !event.isARepeat else { return }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if Int(event.keyCode) == kVK_Escape && modifiers.isEmpty {
+            cancelRecording()
+        } else if let key = KeyCombination(event: event) {
+            saveShortcut(key, for: action)
+        } else {
+            settingsMessage = "Press a key combination with ⌘, ⌃, or ⌥."
+        }
+    }
+
+    func restoreDefault(for action: HotkeyAction) {
+        unregister(action)
+        defaults.removeObject(forKey: action.defaultsKey)
+        settingsMessage = nil
+        cancelRecording()
+    }
+
+    private func saveShortcut(_ key: KeyCombination, for action: HotkeyAction) {
+        let status = register(key, for: action)
+        guard status == noErr else {
+            settingsMessage = status == eventHotKeyExistsErr
+                ? "This shortcut is already in use."
+                : "macOS couldn’t register this shortcut. Try another combination."
+            return
+        }
+        defaults.set(try? JSONEncoder().encode(key), forKey: action.defaultsKey)
+        settingsMessage = nil
+        cancelRecording()
+    }
+
+    private func register(_ key: KeyCombination, for action: HotkeyAction) -> OSStatus {
+        if shortcut(for: action)?.matches(key) == true { return noErr }
+        guard !registrations.values.contains(where: { $0.key.matches(key) }) else {
+            return OSStatus(eventHotKeyExistsErr)
+        }
+        guard eventHandler != nil else { return OSStatus(eventNotHandledErr) }
+
+        var reference: EventHotKeyRef?
+        let id = EventHotKeyID(signature: Self.signature, id: action.rawValue)
+        let status = RegisterEventHotKey(
+            key.keyCode, key.modifiers, id, GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &reference
+        )
+        guard status == noErr, let reference else {
+            return status == noErr ? OSStatus(eventNotHandledErr) : status
+        }
+        unregister(action)
+        registrations[action] = Registration(key: key, reference: reference)
+        return noErr
+    }
+
+    private func unregister(_ action: HotkeyAction) {
+        pressedHotkeys.remove(action)
+        if let registration = registrations.removeValue(forKey: action) {
+            UnregisterEventHotKey(registration.reference)
+        }
+    }
+
+    private func startRegisteredHotkeys() {
+        var events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
+        let status = InstallEventHandler(
+            GetApplicationEventTarget(), { _, event, context in
+                guard let event, let context else { return OSStatus(eventNotHandledErr) }
+                var id = EventHotKeyID()
+                let status = GetEventParameter(
+                    event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                    nil, MemoryLayout<EventHotKeyID>.size, nil, &id
+                )
+                guard status == noErr else { return status }
+                let signature = id.signature
+                let actionID = id.id
+                let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
+                return MainActor.assumeIsolated {
+                    let manager = Unmanaged<GlobalHotkeyManager>.fromOpaque(context).takeUnretainedValue()
+                    guard signature == GlobalHotkeyManager.signature, let action = HotkeyAction(rawValue: actionID),
+                          manager.shortcut(for: action) != nil else { return OSStatus(eventNotHandledErr) }
+                    manager.handleRegisteredKey(action, pressed: pressed)
+                    return noErr
+                }
+            }, events.count, &events, Unmanaged.passUnretained(self).toOpaque(), &eventHandler
+        )
+        guard status == noErr else {
+            settingsMessage = "macOS couldn’t start custom shortcuts. Shift gestures are still available."
+            return
+        }
+        for action in HotkeyAction.allCases {
+            guard let data = defaults.data(forKey: action.defaultsKey) else { continue }
+            guard let key = try? JSONDecoder().decode(KeyCombination.self, from: data),
+                  register(key, for: action) == noErr else {
+                settingsMessage = "\(action.title) is using its default because its saved shortcut is unavailable."
+                continue
+            }
+        }
+    }
+
+    private func handleRegisteredKey(_ action: HotkeyAction, pressed: Bool) {
+        if pressed {
+            pressedHotkeys.insert(action)
+        } else if pressedHotkeys.remove(action) != nil {
+            markInterrupted()
+            if let recordingAction, let key = shortcut(for: action) {
+                saveShortcut(key, for: recordingAction)
+            } else {
+                fire(action)
+            }
+        }
+    }
+
+    private func fire(_ action: HotkeyAction) {
+        guard recordingAction == nil else { return }
+        switch action {
+        case .smartCapture: onSmartCapture?()
+        case .togglePanel: onTogglePanel?()
+        }
+    }
+
+    static var isAccessibilityTrusted: Bool {
+        AXIsProcessTrusted()
+    }
+
+    static func requestAccessibilityPrompt() {
+        let key = "AXTrustedCheckOptionPrompt" as CFString
+        let options = [key: kCFBooleanTrue!] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    static func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func start() {
+        stop()
+        startRegisteredHotkeys()
+
+        globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            let keyCode = event.keyCode
+            let rawFlags = event.modifierFlags.rawValue
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            Task { @MainActor in
+                self?.handleFlagsChanged(keyCode: keyCode, rawFlags: rawFlags, mods: mods)
+            }
+        }
+
+        localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            let keyCode = event.keyCode
+            let rawFlags = event.modifierFlags.rawValue
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            self?.handleFlagsChanged(keyCode: keyCode, rawFlags: rawFlags, mods: mods)
+            return event
+        }
+
+        let interruptMask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+
+        globalInterruptMonitor = NSEvent.addGlobalMonitorForEvents(matching: interruptMask) { [weak self] _ in
+            Task { @MainActor in
+                self?.markInterrupted()
+            }
+        }
+
+        localInterruptMonitor = NSEvent.addLocalMonitorForEvents(matching: interruptMask) { [weak self] event in
+            self?.markInterrupted()
+            return event
+        }
+    }
+
+    func stop() {
+        for action in HotkeyAction.allCases { unregister(action) }
+        if let eventHandler { RemoveEventHandler(eventHandler) }
+        eventHandler = nil
+        settingsMessage = nil
+        cancelRecording()
+        if let m = globalFlagsMonitor { NSEvent.removeMonitor(m) }
+        if let m = localFlagsMonitor { NSEvent.removeMonitor(m) }
+        if let m = globalInterruptMonitor { NSEvent.removeMonitor(m) }
+        if let m = localInterruptMonitor { NSEvent.removeMonitor(m) }
+        globalFlagsMonitor = nil
+        localFlagsMonitor = nil
+        globalInterruptMonitor = nil
+        localInterruptMonitor = nil
+    }
+
+    private func markInterrupted() {
+        interruptedSinceLastTap = true
+        currentRightPressInterrupted = true
+        lastCleanRightTapTime = 0
+    }
+
+    private func handleFlagsChanged(
+        keyCode: UInt16,
+        rawFlags: UInt,
+        mods: NSEvent.ModifierFlags,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) {
+        // Ignore Caps Lock / Function / NumericPad so Caps Lock ON never breaks double-Shift gestures
+        let blockingModifiers = mods.intersection([.command, .option, .control])
+        if !blockingModifiers.isEmpty {
+            markInterrupted()
+            leftShiftDown = false
+            rightShiftDown = false
+            bothShiftsLatched = false
+            return
+        }
+
+        let prevLeftDown = leftShiftDown
+        let prevRightDown = rightShiftDown
+
+        let maskLeft = (rawFlags & Self.leftShiftMask) != 0
+        let maskRight = (rawFlags & Self.rightShiftMask) != 0
+        let anyShiftDown = mods.contains(.shift)
+
+        if maskLeft || maskRight {
+            leftShiftDown = maskLeft
+            rightShiftDown = maskRight
+        } else if !anyShiftDown {
+            leftShiftDown = false
+            rightShiftDown = false
+        } else {
+            if keyCode == 56 { leftShiftDown = !prevLeftDown }
+            if keyCode == 60 { rightShiftDown = !prevRightDown }
+        }
+
+        // 1. Left Shift + Right Shift simultaneously -> Smart Capture (consumes the entire gesture)
+        if leftShiftDown && rightShiftDown {
+            if !bothShiftsLatched {
+                bothShiftsLatched = true
+                lastCleanRightTapTime = 0
+                currentRightPressInterrupted = true
+                interruptedSinceLastTap = true
+                if shortcut(for: .smartCapture) == nil { fire(.smartCapture) }
+            }
+            return
+        }
+
+        if bothShiftsLatched {
+            if !leftShiftDown && !rightShiftDown {
+                bothShiftsLatched = false
+            }
+            return
+        }
+
+        // Left Shift pressed alone interrupts any Right Shift double-tap sequence
+        if leftShiftDown && !prevLeftDown {
+            markInterrupted()
+            return
+        }
+
+        // 2. Double-tap Right Shift: recognize each clean Right Shift press -> release
+        // Evaluating on release guarantees a Right-first Left+Right chord can NEVER trigger toggle first.
+        if keyCode == 60 {
+            if rightShiftDown && !prevRightDown && !leftShiftDown {
+                rightPressStartTime = now
+                currentRightPressInterrupted = false
+            } else if !rightShiftDown && prevRightDown {
+                let holdDuration = now - rightPressStartTime
+                let isCleanTap = !currentRightPressInterrupted && holdDuration >= 0 && holdDuration <= maxSingleTapDuration
+                if isCleanTap {
+                    if !interruptedSinceLastTap && (now - lastCleanRightTapTime) <= doubleTapWindow {
+                        lastCleanRightTapTime = 0
+                        if shortcut(for: .togglePanel) == nil { fire(.togglePanel) }
+                    } else {
+                        lastCleanRightTapTime = now
+                        interruptedSinceLastTap = false
+                    }
+                } else {
+                    lastCleanRightTapTime = 0
+                }
+            }
+        }
+    }
+}
