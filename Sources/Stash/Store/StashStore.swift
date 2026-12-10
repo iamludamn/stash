@@ -53,6 +53,9 @@ final class StashStore {
     let jsonFileURL: URL
     let markdownFileURL: URL
 
+    private let changeHistory: LocalChangeHistory
+    private var storageRevision: Int64 = 0
+
     private struct UndoEntry {
         let before: StashDocument
         let after: StashDocument
@@ -74,29 +77,29 @@ final class StashStore {
         self.shotsDirectory = dir.appendingPathComponent("shots", isDirectory: true)
         self.jsonFileURL = dir.appendingPathComponent("stash.json")
         self.markdownFileURL = dir.appendingPathComponent("stash.md")
+        self.changeHistory = LocalChangeHistory(url: dir.appendingPathComponent("history.sqlite3"))
+        self.document = StashDocument()
 
         let defaults = UserDefaults.standard
         self.clearInputAfterStash = defaults.object(forKey: "stash.clearInputAfterStash") as? Bool ?? true
 
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: shotsDirectory, withIntermediateDirectories: true)
-
-        if FileManager.default.fileExists(atPath: jsonFileURL.path) {
-            do {
-                let data = try Data(contentsOf: jsonFileURL)
-                let loaded = try JSONDecoder().decode(StashDocument.self, from: data)
-                self.document = loaded
-                cleanupOrphanedShots()
-            } catch {
-                // Never destructively overwrite an existing corrupt/unreadable stash.json or stash.md
-                self.document = StashDocument()
-                self.isStorageCorrupted = true
-                self.storageErrorMessage = error.localizedDescription
-                self.statusBanner = "Storage error — original files preserved"
+        do {
+            try FileManager.default.createDirectory(at: shotsDirectory, withIntermediateDirectories: true)
+            let snapshot = try changeHistory.loadOrImport {
+                do {
+                    let data = try Data(contentsOf: jsonFileURL)
+                    return try JSONDecoder().decode(StashDocument.self, from: data)
+                } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                    return StashDocument()
+                }
             }
-        } else {
-            self.document = StashDocument()
-            _ = save()
+            document = snapshot.document
+            storageRevision = snapshot.revision
+            writeExports()
+        } catch {
+            isStorageCorrupted = true
+            storageErrorMessage = error.localizedDescription
+            statusBanner = "Storage error — original files preserved"
         }
     }
 
@@ -160,7 +163,7 @@ final class StashStore {
         guard !trimmed.isEmpty else { return nil }
         let todo = StashTodo(title: trimmed)
         document.todos.append(todo)
-        guard save() else {
+        guard save(action: "Added to Shelf") else {
             document.todos.removeAll { $0.id == todo.id }
             return nil
         }
@@ -285,7 +288,7 @@ final class StashStore {
     func appendNote(content: String, imagePath: String? = nil, sourceApp: String?) -> StashNote? {
         let note = StashNote(content: content, imagePath: imagePath, sourceApp: sourceApp)
         document.notes.append(note)
-        guard save() else {
+        guard save(action: imagePath == nil ? "Added to Stash" : "Captured screenshot") else {
             document.notes.removeAll { $0.id == note.id }
             return nil
         }
@@ -295,7 +298,7 @@ final class StashStore {
     @discardableResult
     func appendScreenshot(pngData: Data, caption: String, sourceApp: String? = nil) -> StashNote? {
         guard !isStorageCorrupted else {
-            flashStatus("Storage locked — recover stash.json")
+            flashStatus("Storage locked — original files preserved")
             return nil
         }
         let filename = Self.makeShotFilename()
@@ -317,7 +320,7 @@ final class StashStore {
     @discardableResult
     func replaceScreenshot(noteID: UUID, pngData: Data, caption: String) -> Bool {
         guard !isStorageCorrupted else {
-            flashStatus("Storage locked — recover stash.json")
+            flashStatus("Storage locked — original files preserved")
             return false
         }
         guard let idx = document.notes.firstIndex(where: { $0.id == noteID }) else {
@@ -771,14 +774,13 @@ final class StashStore {
         let knownTodos = Set(entry.after.todos.map(\.id))
         document.notes = entry.before.notes + current.notes.filter { !knownNotes.contains($0.id) }
         document.todos = entry.before.todos + current.todos.filter { !knownTodos.contains($0.id) }
-        guard save() else {
+        guard save(action: "Undo") else {
             document = current
             flashStatus("Couldn’t undo")
             return false
         }
 
         undoHistory.removeLast()
-        removeUnreferencedImages(Set(current.notes.compactMap(\.imagePath)))
         let noteIDs = Set(visibleNotes.map(\.id))
         selectedNoteIDs.formIntersection(noteIDs)
         expandedNoteIDs.formIntersection(document.notes.map(\.id))
@@ -793,62 +795,42 @@ final class StashStore {
     }
 
     private func saveUndoableChange(from previous: StashDocument, action: String) -> Bool {
-        guard save() else {
+        guard save(action: action) else {
             document = previous
             return false
         }
         undoHistory.append(UndoEntry(before: previous, after: document))
         if undoHistory.count > Self.undoLimit {
-            let expired = undoHistory.removeFirst()
-            removeUnreferencedImages(Set(expired.before.notes.compactMap(\.imagePath)))
+            undoHistory.removeFirst()
         }
         flashStatus("\(action) · ⌘Z")
         return true
     }
 
-    private func removeUnreferencedImages(_ candidates: Set<String>) {
-        var referenced = Set(document.notes.compactMap(\.imagePath))
-        for entry in undoHistory {
-            referenced.formUnion(entry.before.notes.compactMap(\.imagePath))
-        }
-        for name in candidates.subtracting(referenced) {
-            try? FileManager.default.removeItem(at: shotsDirectory.appendingPathComponent(name))
-        }
-    }
-
     // MARK: - Persistence & Status
 
-    /// Persists JSON as the single authoritative commit point; only updates Markdown after JSON succeeds.
-    @discardableResult
-    func save() -> Bool {
+    private func save(action: String) -> Bool {
         guard !isStorageCorrupted else {
-            flashStatus("Storage locked — recover stash.json")
+            flashStatus("Storage locked — original files preserved")
             return false
         }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
-            try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
-            let data = try encoder.encode(document)
-            try data.write(to: jsonFileURL, options: .atomic)
+            storageRevision = try changeHistory.save(document, expecting: storageRevision, action: action)
         } catch {
             return false
         }
-
-        let md = MarkdownHelper.exportMarkdown(document: document)
-        try? md.write(to: markdownFileURL, atomically: true, encoding: .utf8)
+        writeExports()
         return true
     }
 
-    private func cleanupOrphanedShots() {
-        guard !isStorageCorrupted else { return }
-        let referenced = Set(document.notes.compactMap(\.imagePath))
-        guard let files = try? FileManager.default.contentsOfDirectory(atPath: shotsDirectory.path) else {
-            return
+    private func writeExports() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let json = try? encoder.encode(document) {
+            try? json.write(to: jsonFileURL, options: .atomic)
         }
-        for name in files where name.hasPrefix("shot-") && name.hasSuffix(".png") && !referenced.contains(name) {
-            try? FileManager.default.removeItem(at: shotsDirectory.appendingPathComponent(name))
-        }
+        let markdown = MarkdownHelper.exportMarkdown(document: document)
+        try? markdown.write(to: markdownFileURL, atomically: true, encoding: .utf8)
     }
 
     func flashStatus(_ message: String) {

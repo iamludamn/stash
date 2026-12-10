@@ -26,7 +26,21 @@ The build script accepts an optional destination as its second argument. It uses
 
 Accessibility access lets Stash inspect selections and focused inputs and paste content. Screen Recording access enables screenshot capture. macOS may also ask for Input Monitoring for the default Shift gestures.
 
-Stash stores notes and Shelf items in `~/Library/Application Support/Stash/stash.json`, maintains a Markdown export in `stash.md`, and saves screenshots in `shots/`.
+Stash keeps its data in `~/Library/Application Support/Stash/`. The local SQLite file `history.sqlite3` stores the current document and a history of saved changes. Stash imports any existing `stash.json` as the starting baseline on first launch with history. It continues to export the current document to `stash.json` and `stash.md`, and keeps screenshot PNGs in `shots/` for historical records.
+
+For local analysis, use SQLite in read-only mode:
+
+```sh
+sqlite3 -readonly -json "$HOME/Library/Application Support/Stash/history.sqlite3" '
+SELECT e.id, e.recorded_at, e.action, c.item_type, c.item_id,
+       c.before_json, c.after_json
+FROM change_events AS e
+JOIN item_changes AS c ON c.event_id = e.id
+ORDER BY e.id DESC, c.item_type, c.item_id
+LIMIT 50;'
+```
+
+Rows with the same event ID belong to one operation. A missing `before_json` indicates an addition, and a missing `after_json` indicates a removal. Screenshot filenames are stored in `imagePath` inside those snapshots. History records saved changes and undo operations. Selection, menu navigation, clipboard copies, and unsubmitted drafts stay outside the history.
 
 ## Development
 
