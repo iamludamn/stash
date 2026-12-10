@@ -15,6 +15,7 @@ final class StashStore {
     var document: StashDocument
     var selectedNoteIDs: Set<UUID> = []
     var lastSelectedNoteID: UUID?
+    private var keyboardSelectionSteps: [(from: UUID, to: UUID, added: Bool)] = []
     var completingNotes: [UUID: Date] = [:]
     var keyboardFocusedNoteID: UUID?
     var keyboardFocusedTodoID: UUID?
@@ -384,6 +385,7 @@ final class StashStore {
 
     func selectNote(_ id: UUID, additive: Bool = false, range: Bool = false) {
         guard orderedVisibleNoteIDs.contains(id) else { return }
+        keyboardSelectionSteps.removeAll()
         isPageHeaderFocused = false
         keyboardFocusedTodoID = nil
         keyboardFocusedNoteID = id
@@ -413,6 +415,7 @@ final class StashStore {
 
     func clearSelection() {
         selectedNoteIDs.removeAll()
+        keyboardSelectionSteps.removeAll()
         lastSelectedNoteID = nil
         keyboardFocusedNoteID = nil
         keyboardFocusedTodoID = nil
@@ -470,7 +473,16 @@ final class StashStore {
         }
         if panelPage == .stash && addingToSelection {
             let id = ids[nextIndex]
-            selectedNoteIDs.insert(id)
+            if let step = keyboardSelectionSteps.last, step.to == focusedID, step.from == id {
+                keyboardSelectionSteps.removeLast()
+                if step.added { selectedNoteIDs.remove(step.to) }
+            } else {
+                if keyboardSelectionSteps.last?.to != focusedID { keyboardSelectionSteps.removeAll() }
+                let added = selectedNoteIDs.insert(id).inserted
+                if let focusedID {
+                    keyboardSelectionSteps.append((from: focusedID, to: id, added: added))
+                }
+            }
             keyboardFocusedNoteID = id
             lastSelectedNoteID = id
         } else if panelPage == .stash {

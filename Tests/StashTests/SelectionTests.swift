@@ -94,6 +94,10 @@ struct SelectionTests {
         #expect(store.selectedNoteIDs == [last.id])
         #expect(store.moveKeyboardFocus(up: true, fromComposer: false, addingToSelection: true))
         #expect(store.selectedNoteIDs == [middle.id, last.id])
+        #expect(store.moveKeyboardFocus(up: false, fromComposer: false, addingToSelection: true))
+        #expect(store.keyboardFocusedNoteID == last.id)
+        #expect(store.selectedNoteIDs == [last.id])
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: false, addingToSelection: true))
         store.toggleFocusedNoteSelection()
         #expect(store.keyboardFocusedNoteID == middle.id)
         #expect(store.moveKeyboardFocus(up: true, fromComposer: false, addingToSelection: true))
@@ -102,6 +106,12 @@ struct SelectionTests {
         store.toggleFocusedNoteSelection()
         #expect(store.keyboardFocusedNoteID == first.id)
         store.toggleFocusedNoteSelection()
+        #expect(store.selectedNoteIDs == [first.id, last.id])
+        #expect(store.moveKeyboardFocus(up: false, fromComposer: false, addingToSelection: true))
+        #expect(store.moveKeyboardFocus(up: false, fromComposer: false, addingToSelection: true))
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: false, addingToSelection: true))
+        #expect(store.selectedNoteIDs == [first.id, middle.id, last.id])
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: false, addingToSelection: true))
         #expect(store.selectedNoteIDs == [first.id, last.id])
     }
 
