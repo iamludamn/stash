@@ -44,8 +44,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 self.panelController.focusForKeyboard()
             },
             onInsertNote: { [weak self] noteID in
-                guard let self, let payload = self.store.payloadForInsert(noteID: noteID) else { return }
-                self.executePopAndPaste(payload: payload)
+                self?.insertNote(noteID)
             },
             onExecuteActionItem: { [weak self] actionID in
                 self?.executeActionPaletteItem(actionID)
@@ -112,7 +111,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Panel Show / Dismiss & Keyboard Navigation (Esc, ↑/↓, Enter)
 
-    private func showPanelWithDefaultSelection() {
+    private func showPanelWithComposerFocus() {
         bridge.snapshotExternalTargetIfExternal()
         panelController.panel.makeFirstResponder(panelController.panel)
         store.prepareForPanelOpening()
@@ -130,7 +129,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         if panelController.panel.isVisible {
             dismissPanelAndRestoreFocus()
         } else {
-            showPanelWithDefaultSelection()
+            showPanelWithComposerFocus()
         }
     }
 
@@ -350,7 +349,6 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        // Shelf keeps its existing Return action. Stash actions use the menu.
         if (event.keyCode == 36 || event.keyCode == 76) && !shiftHeld {
             if store.isPageHeaderFocused {
                 return true
@@ -359,7 +357,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 store.toggleTodoDone(todoID)
                 return true
             }
-            if store.panelPage == .stash && !store.selectedNotesInOrder().isEmpty {
+            if store.panelPage == .stash, let noteID = store.keyboardFocusedNoteID {
+                if !event.isARepeat { insertNote(noteID) }
                 return true
             }
             return false
@@ -523,6 +522,11 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Pop, Paste into Original Cursor, Remove Item Only On Success
+
+    private func insertNote(_ id: UUID) {
+        guard let payload = store.payloadForInsert(noteID: id) else { return }
+        executePopAndPaste(payload: payload)
+    }
 
     private func executePopAndPaste(payload: (text: String, imageData: Data?, ids: Set<UUID>)) {
         let stashStoleFocus = NSApp.isActive

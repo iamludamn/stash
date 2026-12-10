@@ -419,10 +419,7 @@ final class StashStore {
     }
 
     func prepareForPanelOpening() {
-        showPage(.stash)
-        if let firstID = orderedVisibleNoteIDs.first {
-            selectNote(firstID)
-        }
+        showPage(.stash, focusComposer: true)
     }
 
     var hasAnyKeyboardFocus: Bool {

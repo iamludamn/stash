@@ -27,35 +27,29 @@ struct PageNavigationTests {
 
         store.prepareForPanelOpening()
         #expect(store.panelPage == .stash)
-        #expect(store.keyboardFocusedNoteID == note.id)
-        #expect(store.selectedNoteIDs == [note.id])
-        #expect(store.composerFocusRequestID == 0)
+        #expect(!store.hasAnyKeyboardFocus)
+        #expect(store.selectedNoteIDs.isEmpty)
+        #expect(store.composerFocusRequestID == 1)
         #expect(store.composerText == "Stash draft")
         #expect(store.todoComposerText == "Shelf draft")
     }
 
-    @Test func panelOpeningSelectsFirstVisibleCardOrFocusesTabs() throws {
+    @Test func navigationFromComposerTargetsTheSelectedCardForInsert() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = StashStore(storageDirectory: directory)
+        let first = try #require(store.appendNote(content: "First", sourceApp: nil))
+        let last = try #require(store.appendNote(content: "Last", sourceApp: nil))
+        store.selectNote(first.id)
         store.prepareForPanelOpening()
-        #expect(store.isPageHeaderFocused)
-        #expect(store.composerFocusRequestID == 0)
-
-        let hidden = try #require(store.appendNote(content: "Completed", sourceApp: nil))
-        let first = try #require(store.appendNote(content: "First visible", sourceApp: nil))
-        let second = try #require(store.appendNote(content: "Second visible", sourceApp: nil))
-        store.toggleDone(ids: [hidden.id])
-        store.selectNote(second.id)
-        store.prepareForPanelOpening()
+        #expect(!store.hasAnyKeyboardFocus)
+        #expect(store.selectedNoteIDs.isEmpty)
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: true))
+        #expect(store.selectedNoteIDs == [last.id])
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: false))
         #expect(store.selectedNoteIDs == [first.id])
-        #expect(store.keyboardFocusedNoteID == first.id)
-        #expect(!store.isPageHeaderFocused)
-        #expect(store.composerFocusRequestID == 0)
-        #expect(store.moveKeyboardFocus(up: false, fromComposer: false))
-        #expect(store.selectedNoteIDs == [second.id])
-        #expect(!store.moveKeyboardFocus(up: false, fromComposer: false))
-        #expect(store.composerFocusRequestID == 1)
+        let focusedID = try #require(store.keyboardFocusedNoteID)
+        #expect(store.payloadForInsert(noteID: focusedID)?.ids == [first.id])
     }
 
     @Test func swipeSwitchesOnceAndIgnoresVerticalGestures() {
