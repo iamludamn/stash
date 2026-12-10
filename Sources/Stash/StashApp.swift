@@ -35,13 +35,13 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             captureShortcutLabel: { [hotkeyManager] in hotkeyManager.shortcutLabel(for: .smartCapture) },
             onRequestTypingFocus: { [weak self] in
                 self?.bridge.snapshotExternalTargetIfExternal()
-                self?.panelController.focusForTyping()
+                self?.panelController.focusForKeyboard()
             },
             onRequestPanelFocus: { [weak self] in
                 guard let self else { return }
                 self.bridge.snapshotExternalTargetIfExternal()
                 self.panelController.panel.makeFirstResponder(self.panelController.panel)
-                self.panelController.focusForTyping()
+                self.panelController.focusForKeyboard()
             },
             onInsertNote: { [weak self] noteID in
                 guard let self, let payload = self.store.payloadForInsert(noteID: noteID) else { return }
@@ -112,10 +112,11 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Panel Show / Dismiss & Keyboard Navigation (Esc, ↑/↓, Enter)
 
-    private func showPanelWithDefaultComposerFocus() {
+    private func showPanelWithDefaultSelection() {
         bridge.snapshotExternalTargetIfExternal()
-        store.resetFocusToComposer()
-        panelController.focusForTyping()
+        panelController.panel.makeFirstResponder(panelController.panel)
+        store.prepareForPanelOpening()
+        panelController.focusForKeyboard()
     }
 
     private func dismissPanelAndRestoreFocus() {
@@ -129,7 +130,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         if panelController.panel.isVisible {
             dismissPanelAndRestoreFocus()
         } else {
-            showPanelWithDefaultComposerFocus()
+            showPanelWithDefaultSelection()
         }
     }
 

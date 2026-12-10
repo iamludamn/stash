@@ -139,8 +139,7 @@ final class FloatingPanelController {
         }
     }
 
-    /// Explicitly focuses the panel only when the user wants to type into Search or Composer.
-    func focusForTyping() {
+    func focusForKeyboard() {
         fitPanelToScreen(preferPointerScreen: !panel.isVisible)
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

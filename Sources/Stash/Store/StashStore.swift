@@ -418,8 +418,11 @@ final class StashStore {
         isPageHeaderFocused = false
     }
 
-    func resetFocusToComposer() {
-        showPage(.stash, focusComposer: true)
+    func prepareForPanelOpening() {
+        showPage(.stash)
+        if let firstID = orderedVisibleNoteIDs.first {
+            selectNote(firstID)
+        }
     }
 
     var hasAnyKeyboardFocus: Bool {
