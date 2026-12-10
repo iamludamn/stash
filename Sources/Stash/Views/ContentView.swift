@@ -6,6 +6,16 @@ private enum QueueLayout {
     static let rowSpacing: CGFloat = 8
 }
 
+private struct PageHeaderLayout: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(height: 28)
+            .padding(.horizontal, QueueLayout.horizontalInset + 12)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+    }
+}
+
 struct ContentView: View {
     @Bindable var store: StashStore
     var targetAppNameProvider: () -> String
@@ -56,142 +66,19 @@ struct ContentView: View {
                         : Color.white.opacity(0.42))
                 )
 
-            VStack(spacing: 0) {
-                todoDrawer
-                    .padding(.horizontal, QueueLayout.horizontalInset)
-                    .padding(.top, 12)
-                    .padding(.bottom, 6)
-
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(displayedNotes) { note in
-                                let completion = completionAnimation(for: note)
-                                let isFading = completion?.isFading == true
-                                CompletingRowLayout(progress: isFading && !reduceMotion ? 1 : 0) {
-                                    NoteCardView(
-                                        note: note,
-                                        imageURL: store.imageURL(for: note),
-                                        isSelected: store.selectedNoteIDs.contains(note.id) || store.keyboardFocusedNoteID == note.id,
-                                        isExpanded: store.expandedNoteIDs.contains(note.id),
-                                        isEditing: store.editingNoteID == note.id,
-                                        isCompleting: completion != nil,
-                                        selectedCount: visibleSelectionCount(for: note.id),
-                                        targetAppName: targetAppNameProvider(),
-                                        editDraft: $inlineEditDraft,
-                                        onSelect: { flags in
-                                            let additive = flags.contains(.command)
-                                            let range = flags.contains(.shift)
-                                            if !additive && !range {
-                                                onPopSingleNote(note.id)
-                                            } else {
-                                                store.selectNote(note.id, additive: additive, range: range)
-                                            }
-                                        },
-                                        onInsert: {
-                                            onPopAndInsertNotes(note.id)
-                                        },
-                                        onInsertAndMarkDone: {
-                                            onInsertNotesKeepOpen(note.id, true)
-                                        },
-                                        onToggleDone: {
-                                            toggleCompletion(of: note)
-                                        },
-                                        onCopy: {
-                                            store.copyNotes(asList: false, fallbackID: note.id)
-                                        },
-                                        onCopyAsList: {
-                                            store.copyNotes(asList: true, fallbackID: note.id)
-                                        },
-                                        onCopyImage: {
-                                            if let data = store.imageData(for: note) {
-                                                store.copyImageData(data)
-                                            }
-                                        },
-                                        onAnnotate: {
-                                            onAnnotateNote(note)
-                                        },
-                                        onToggleExpand: {
-                                            store.toggleExpand(note.id)
-                                        },
-                                        onStartEdit: {
-                                            inlineEditDraft = note.content
-                                            store.editingNoteID = note.id
-                                        },
-                                        onCommitEdit: {
-                                            store.updateNote(id: note.id, content: inlineEditDraft)
-                                            store.editingNoteID = nil
-                                        },
-                                        onCancelEdit: {
-                                            store.editingNoteID = nil
-                                        },
-                                        onEditInNewWindow: {
-                                            onEditInNewWindow(note)
-                                        },
-                                        onMerge: {
-                                            store.mergeNotes(fallbackID: note.id)
-                                        },
-                                        onMoveToTodo: {
-                                            _ = store.moveNoteToTodo(note.id)
-                                        },
-                                        onDelete: {
-                                            if store.deleteNotes(targetIDs(for: note.id)) { onRequestPanelFocus() }
-                                        }
-                                    )
-                                    .padding(.bottom, QueueLayout.rowSpacing)
-                                    .opacity(isFading ? 0 : 1)
-                                    .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.30), value: isFading)
-                                }
-                                .clipped()
-                                .animation(.easeInOut(duration: 0.12).delay(0.18), value: isFading && !reduceMotion)
-                                .allowsHitTesting(completion == nil)
-                                .accessibilityHidden(completion != nil)
-                                .transition(.identity)
-                                .id(note.id)
-                            }
-                            if displayedNotes.isEmpty {
-                                emptyState
-                                    .padding(.bottom, QueueLayout.rowSpacing)
-                                    .transition(.opacity)
-                            }
-                        }
-                        .padding(.horizontal, QueueLayout.horizontalInset)
-                        .padding(.top, 6)
-                        .padding(.bottom, 4)
-                    }
-                    .onChange(of: store.document.notes.count) { _, _ in
-                        if let lastID = store.orderedVisibleNoteIDs.last {
-                            withAnimation(.easeOut(duration: 0.18)) {
-                                proxy.scrollTo(lastID, anchor: .bottom)
-                            }
-                        }
-                    }
-                    .onChange(of: store.keyboardFocusedNoteID) { _, newID in
-                        if let id = newID {
-                            withAnimation(.easeOut(duration: 0.14)) {
-                                proxy.scrollTo(id, anchor: .center)
-                            }
-                        }
-                    }
+            GeometryReader { geometry in
+                let width = geometry.size.width
+                ZStack {
+                    stashPage
+                        .offset(x: store.panelPage == .stash ? 0 : -width)
+                        .allowsHitTesting(store.panelPage == .stash)
+                        .accessibilityHidden(store.panelPage != .stash)
+                    shelfPage
+                        .offset(x: store.panelPage == .shelf ? 0 : width)
+                        .allowsHitTesting(store.panelPage == .shelf)
+                        .accessibilityHidden(store.panelPage != .shelf)
                 }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    store.clearSelection()
-                    store.editingNoteID = nil
-                }
-
-                if let banner = store.statusBanner {
-                    Text(banner)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 4)
-                        .transition(.opacity)
-                }
-
-                composerCard
-                    .padding(.horizontal, 12)
-                    .padding(.top, 4)
-                    .padding(.bottom, 12)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: store.panelPage)
             }
 
             if store.isActionPaletteOpen {
@@ -221,156 +108,295 @@ struct ContentView: View {
         )
     }
 
-    // MARK: - Collapsible Top Shelf Drawer (Longer-Term Tasks, Collapsed by Default)
+    // MARK: - Stash and Shelf Pages
 
-    private var todoDrawer: some View {
+    private var stashPage: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button {
-                    store.closeActionPalette()
-                    onRequestTypingFocus()
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        store.toggleTodoExpanded(focusInputWhenOpening: true)
-                    }
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: store.isTodoExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .frame(width: 10)
-                        Text("Shelf")
-                            .font(.system(size: 12, weight: .semibold))
-                        if store.pendingTodoCount > 0 {
-                            Text("\(store.pendingTodoCount)")
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(store.isTodoHeaderFocused ? Color.accentColor : Color.primary)
-                    .padding(.leading, 12)
-                    .frame(height: 28)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(store.isTodoExpanded ? "Expanded" : "Collapsed")
+            HStack {
+                Text("Stash")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                pageButton("Shelf", icon: "chevron.right", destination: .shelf, count: store.pendingTodoCount)
+            }
+            .modifier(PageHeaderLayout())
 
-                if store.isTodoExpanded && store.completedTodoCount > 0 {
-                    Button {
-                        _ = store.clearCompletedTodos()
-                    } label: {
-                        Text("Clear done")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.secondary)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(displayedNotes) { note in
+                            let completion = completionAnimation(for: note)
+                            let isFading = completion?.isFading == true
+                            CompletingRowLayout(progress: isFading && !reduceMotion ? 1 : 0) {
+                                NoteCardView(
+                                    note: note,
+                                    imageURL: store.imageURL(for: note),
+                                    isSelected: store.selectedNoteIDs.contains(note.id) || store.keyboardFocusedNoteID == note.id,
+                                    isExpanded: store.expandedNoteIDs.contains(note.id),
+                                    isEditing: store.editingNoteID == note.id,
+                                    isCompleting: completion != nil,
+                                    selectedCount: visibleSelectionCount(for: note.id),
+                                    targetAppName: targetAppNameProvider(),
+                                    editDraft: $inlineEditDraft,
+                                    onSelect: { flags in
+                                        let additive = flags.contains(.command)
+                                        let range = flags.contains(.shift)
+                                        if !additive && !range {
+                                            onPopSingleNote(note.id)
+                                        } else {
+                                            store.selectNote(note.id, additive: additive, range: range)
+                                        }
+                                    },
+                                    onInsert: {
+                                        onPopAndInsertNotes(note.id)
+                                    },
+                                    onInsertAndMarkDone: {
+                                        onInsertNotesKeepOpen(note.id, true)
+                                    },
+                                    onToggleDone: {
+                                        toggleCompletion(of: note)
+                                    },
+                                    onCopy: {
+                                        store.copyNotes(asList: false, fallbackID: note.id)
+                                    },
+                                    onCopyAsList: {
+                                        store.copyNotes(asList: true, fallbackID: note.id)
+                                    },
+                                    onCopyImage: {
+                                        if let data = store.imageData(for: note) {
+                                            store.copyImageData(data)
+                                        }
+                                    },
+                                    onAnnotate: {
+                                        onAnnotateNote(note)
+                                    },
+                                    onToggleExpand: {
+                                        store.toggleExpand(note.id)
+                                    },
+                                    onStartEdit: {
+                                        inlineEditDraft = note.content
+                                        store.editingNoteID = note.id
+                                    },
+                                    onCommitEdit: {
+                                        store.updateNote(id: note.id, content: inlineEditDraft)
+                                        store.editingNoteID = nil
+                                    },
+                                    onCancelEdit: {
+                                        store.editingNoteID = nil
+                                    },
+                                    onEditInNewWindow: {
+                                        onEditInNewWindow(note)
+                                    },
+                                    onMerge: {
+                                        store.mergeNotes(fallbackID: note.id)
+                                    },
+                                    onMoveToTodo: {
+                                        _ = store.moveNoteToTodo(note.id)
+                                    },
+                                    onDelete: {
+                                        if store.deleteNotes(targetIDs(for: note.id)) { onRequestPanelFocus() }
+                                    }
+                                )
+                                .padding(.bottom, QueueLayout.rowSpacing)
+                                .opacity(isFading ? 0 : 1)
+                                .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.30), value: isFading)
+                            }
+                            .clipped()
+                            .animation(.easeInOut(duration: 0.12).delay(0.18), value: isFading && !reduceMotion)
+                            .allowsHitTesting(completion == nil)
+                            .accessibilityHidden(completion != nil)
+                            .transition(.identity)
+                            .id(note.id)
+                        }
+                        if displayedNotes.isEmpty {
+                            emptyState
+                                .padding(.bottom, QueueLayout.rowSpacing)
+                                .transition(.opacity)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, 12)
+                    .padding(.horizontal, QueueLayout.horizontalInset)
+                    .padding(.top, 6)
+                    .padding(.bottom, 4)
+                }
+                .onChange(of: store.document.notes.count) { _, _ in
+                    if let lastID = store.orderedVisibleNoteIDs.last {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            proxy.scrollTo(lastID, anchor: .bottom)
+                        }
+                    }
+                }
+                .onChange(of: store.keyboardFocusedNoteID) { _, newID in
+                    if let id = newID {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                store.clearSelection()
+                store.editingNoteID = nil
+            }
+
+            statusMessage
+            composerCard
+                .padding(.horizontal, QueueLayout.horizontalInset)
+                .padding(.top, 4)
+                .padding(.bottom, 12)
+        }
+    }
+
+    private var shelfPage: some View {
+        VStack(spacing: 0) {
+            HStack {
+                pageButton("Stash", icon: "chevron.left", destination: .stash)
+                Spacer()
+                Text("Shelf")
+                    .font(.system(size: 12, weight: .semibold))
+                if store.completedTodoCount > 0 {
+                    Button("Clear done") { _ = store.clearCompletedTodos() }
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+                }
+            }
+            .modifier(PageHeaderLayout())
+
+            if store.visibleTodos.isEmpty {
+                Text("Shelf is empty")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 40)
+                Spacer(minLength: 0)
+            } else {
+                ScrollViewReader { todoProxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: QueueLayout.rowSpacing) {
+                            ForEach(store.visibleTodos) { todo in
+                                TodoRowView(
+                                    todo: todo,
+                                    isFocused: store.keyboardFocusedTodoID == todo.id,
+                                    isEditing: store.editingTodoID == todo.id,
+                                    editDraft: $todoEditDraft,
+                                    onToggleDone: {
+                                        store.toggleTodoDone(todo.id)
+                                        onRequestPanelFocus()
+                                    },
+                                    onStartEdit: {
+                                        todoEditDraft = todo.title
+                                        store.editingTodoID = todo.id
+                                    },
+                                    onCommitEdit: {
+                                        store.updateTodo(id: todo.id, title: todoEditDraft)
+                                        store.editingTodoID = nil
+                                    },
+                                    onCancelEdit: {
+                                        store.editingTodoID = nil
+                                    },
+                                    onCopy: {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(todo.title, forType: .string)
+                                        store.flashStatus("Copied")
+                                    },
+                                    onMoveToStash: {
+                                        _ = store.moveTodoToStash(todo.id)
+                                    },
+                                    onDelete: {
+                                        if store.deleteTodo(todo.id) { onRequestPanelFocus() }
+                                    }
+                                )
+                                .id(todo.id)
+                            }
+                        }
+                        .padding(.horizontal, QueueLayout.horizontalInset)
+                        .padding(.top, 6)
+                        .padding(.bottom, 4)
+                    }
+                    .onChange(of: store.keyboardFocusedTodoID) { _, newID in
+                        if let id = newID {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                todoProxy.scrollTo(id, anchor: .center)
+                            }
+                        }
+                    }
                 }
             }
 
-            if store.isTodoExpanded {
-                VStack(alignment: .leading, spacing: 0) {
-                    if store.visibleTodos.isEmpty {
-                        Text("Shelf is empty")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 8)
-                    } else {
-                        ScrollViewReader { todoProxy in
-                            ScrollView(.vertical, showsIndicators: false) {
-                                LazyVStack(alignment: .leading, spacing: QueueLayout.rowSpacing) {
-                                    ForEach(store.visibleTodos) { todo in
-                                        TodoRowView(
-                                            todo: todo,
-                                            isFocused: store.keyboardFocusedTodoID == todo.id,
-                                            isEditing: store.editingTodoID == todo.id,
-                                            editDraft: $todoEditDraft,
-                                            onToggleDone: {
-                                                store.toggleTodoDone(todo.id)
-                                                onRequestPanelFocus()
-                                            },
-                                            onStartEdit: {
-                                                todoEditDraft = todo.title
-                                                store.editingTodoID = todo.id
-                                            },
-                                            onCommitEdit: {
-                                                store.updateTodo(id: todo.id, title: todoEditDraft)
-                                                store.editingTodoID = nil
-                                            },
-                                            onCancelEdit: {
-                                                store.editingTodoID = nil
-                                            },
-                                            onCopy: {
-                                                NSPasteboard.general.clearContents()
-                                                NSPasteboard.general.setString(todo.title, forType: .string)
-                                                store.flashStatus("Copied")
-                                            },
-                                            onMoveToStash: {
-                                                _ = store.moveTodoToStash(todo.id)
-                                            },
-                                            onDelete: {
-                                                if store.deleteTodo(todo.id) { onRequestPanelFocus() }
-                                            }
-                                        )
-                                        .id(todo.id)
-                                    }
-                                }
-                                .padding(.vertical, 4)
-                            }
-                            .frame(maxHeight: 190)
-                            .onChange(of: store.keyboardFocusedTodoID) { _, newID in
-                                if let id = newID {
-                                    withAnimation(.easeOut(duration: 0.14)) {
-                                        todoProxy.scrollTo(id, anchor: .center)
-                                    }
-                                }
-                            }
-                        }
-                    }
+            statusMessage
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 4)
 
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                            .padding(.top, 4)
-
-                        ComposerTextView(
-                            text: $store.todoComposerText,
-                            isFocused: $isTodoComposerFocused,
-                            contentHeight: $todoComposerHeight,
-                            placeholder: "Add to Shelf…",
-                            focusTrigger: store.todoFocusRequestID,
-                            minHeight: 19,
-                            maxHeight: 54,
-                            role: .shelf,
-                            onSubmit: {
-                                _ = store.submitTodoComposer()
-                            }
-                        )
-                        .frame(height: todoComposerHeight)
+                ComposerTextView(
+                    text: $store.todoComposerText,
+                    isFocused: $isTodoComposerFocused,
+                    contentHeight: $todoComposerHeight,
+                    placeholder: "Add to Shelf…",
+                    focusTrigger: store.todoFocusRequestID,
+                    minHeight: 19,
+                    maxHeight: 54,
+                    onSubmit: {
+                        _ = store.submitTodoComposer()
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 7)
-                    .background(alignment: .bottom) {
-                        if isTodoComposerFocused {
-                            Rectangle()
-                                .fill(Color.accentColor.opacity(0.6))
-                                .frame(height: 1)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(TapGesture().onEnded {
-                        store.keyboardFocusedNoteID = nil
-                        store.keyboardFocusedTodoID = nil
-                        store.isTodoHeaderFocused = false
-                        store.closeActionPalette()
-                        onRequestTypingFocus()
-                        store.todoFocusRequestID += 1
-                    })
+                )
+                .frame(height: todoComposerHeight)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(alignment: .bottom) {
+                if isTodoComposerFocused {
+                    Rectangle()
+                        .fill(Color.accentColor.opacity(0.6))
+                        .frame(height: 1)
                 }
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                store.keyboardFocusedNoteID = nil
+                store.keyboardFocusedTodoID = nil
+                store.isPageHeaderFocused = false
+                store.closeActionPalette()
+                onRequestTypingFocus()
+                store.todoFocusRequestID += 1
+            })
+            .padding(.horizontal, QueueLayout.horizontalInset)
+            .padding(.bottom, 12)
+        }
+    }
+
+    private func pageButton(_ title: String, icon: String, destination: StashStore.PanelPage, count: Int = 0) -> some View {
+        Button {
+            onRequestPanelFocus()
+            store.showPage(destination)
+        } label: {
+            HStack(spacing: 6) {
+                if destination == .stash { Image(systemName: icon) }
+                Text(title)
+                if count > 0 {
+                    Text("\(count)")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                if destination == .shelf { Image(systemName: icon) }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(store.isPageHeaderFocused && store.panelPage != destination ? Color.accentColor : .primary)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var statusMessage: some View {
+        if let banner = store.statusBanner {
+            Text(banner)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.bottom, 4)
                 .transition(.opacity)
-            }
         }
     }
 
@@ -520,7 +546,7 @@ struct ContentView: View {
         .simultaneousGesture(TapGesture().onEnded {
             store.keyboardFocusedNoteID = nil
             store.keyboardFocusedTodoID = nil
-            store.isTodoHeaderFocused = false
+            store.isPageHeaderFocused = false
             store.closeActionPalette()
             onRequestTypingFocus()
             store.composerFocusRequestID += 1

@@ -1,11 +1,6 @@
 import AppKit
 import SwiftUI
 
-enum ComposerRole {
-    case stash
-    case shelf
-}
-
 /// Multi-line AppKit NSTextView matching Copper's bottom composer:
 /// - Return submits (Shift+Return inserts newline)
 /// - Auto-grows cleanly up to max height
@@ -18,7 +13,6 @@ struct ComposerTextView: NSViewRepresentable {
     var focusTrigger: Int
     var minHeight: CGFloat = 20
     var maxHeight: CGFloat = 84
-    var role: ComposerRole = .stash
     var onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -53,7 +47,6 @@ struct ComposerTextView: NSViewRepresentable {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.placeholderText = placeholder
-        textView.composerRole = role
 
         scrollView.documentView = textView
         context.coordinator.textView = textView
@@ -134,7 +127,6 @@ struct ComposerTextView: NSViewRepresentable {
 
 final class SubmittingTextView: NSTextView {
     var placeholderText: String = ""
-    var composerRole: ComposerRole = .stash
     var onSubmit: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
 
@@ -143,14 +135,6 @@ final class SubmittingTextView: NSTextView {
         let loc = min(selectedRange().location, (string as NSString).length)
         let prefix = (string as NSString).substring(to: loc)
         return !prefix.contains("\n")
-    }
-
-    var isCaretOnLastLine: Bool {
-        if string.isEmpty { return true }
-        let ns = string as NSString
-        let loc = min(selectedRange().location, ns.length)
-        let suffix = ns.substring(from: loc)
-        return !suffix.contains("\n")
     }
 
     override func becomeFirstResponder() -> Bool {

@@ -18,7 +18,7 @@ final class StashStore {
     var lastSelectedNoteID: UUID?
     var keyboardFocusedNoteID: UUID?
     var keyboardFocusedTodoID: UUID?
-    var isTodoHeaderFocused: Bool = false
+    var isPageHeaderFocused: Bool = false
     var expandedNoteIDs: Set<UUID> = []
     var editingNoteID: UUID?
 
@@ -34,7 +34,12 @@ final class StashStore {
     var composerFocusRequestID: Int = 0
 
     // Longer-term Todo drawer (collapsed by default at top of panel; toggled via click or Cmd+K)
-    var isTodoExpanded: Bool = false
+    enum PanelPage {
+        case stash
+        case shelf
+    }
+
+    private(set) var panelPage: PanelPage = .stash
     var todoComposerText: String = ""
     var todoFocusRequestID: Int = 0
     var editingTodoID: UUID?
@@ -123,19 +128,21 @@ final class StashStore {
         document.todos.filter(\.isDone).count
     }
 
-    func toggleTodoExpanded(focusInputWhenOpening: Bool = false) {
-        isTodoExpanded.toggle()
-        keyboardFocusedNoteID = nil
-        keyboardFocusedTodoID = nil
-        isTodoHeaderFocused = !focusInputWhenOpening
-        if !isTodoExpanded {
-            editingTodoID = nil
-        }
-        guard focusInputWhenOpening else { return }
-        if isTodoExpanded {
-            todoFocusRequestID += 1
-        } else {
+    func showPage(_ page: PanelPage, focusComposer: Bool = false) {
+        panelPage = page
+        clearSelection()
+        isPageHeaderFocused = !focusComposer
+        editingNoteID = nil
+        editingTodoID = nil
+        closeActionPalette()
+        if focusComposer { requestPageComposerFocus() }
+    }
+
+    private func requestPageComposerFocus() {
+        if panelPage == .stash {
             composerFocusRequestID += 1
+        } else {
+            todoFocusRequestID += 1
         }
     }
 
@@ -414,198 +421,48 @@ final class StashStore {
         lastSelectedNoteID = nil
         keyboardFocusedNoteID = nil
         keyboardFocusedTodoID = nil
-        isTodoHeaderFocused = false
+        isPageHeaderFocused = false
     }
 
     func resetFocusToComposer() {
-        keyboardFocusedNoteID = nil
-        keyboardFocusedTodoID = nil
-        isTodoHeaderFocused = false
-        editingNoteID = nil
-        editingTodoID = nil
-        isActionPaletteOpen = false
-        actionPaletteIndex = 0
-        composerFocusRequestID += 1
+        showPage(.stash, focusComposer: true)
     }
 
     var hasAnyKeyboardFocus: Bool {
-        keyboardFocusedNoteID != nil || keyboardFocusedTodoID != nil || isTodoHeaderFocused
+        keyboardFocusedNoteID != nil || keyboardFocusedTodoID != nil || isPageHeaderFocused
     }
 
-    enum KeyboardFocusZone {
-        case listItem
-        case shelfInput
-        case stashComposer
-    }
-
-    /// Spatial upward navigation:
-    /// Bottom Stash Composer -> Stash cards (bottom..top) -> Shelf input (if expanded) -> Shelf items (bottom..top) -> Shelf header.
-    func moveKeyboardFocusUp(from origin: KeyboardFocusZone) -> KeyboardFocusZone {
-        let notes = visibleNotes
-        let todos = isTodoExpanded ? visibleTodos : []
-
-        if origin == .shelfInput {
-            keyboardFocusedNoteID = nil
-            if let lastTodo = todos.last {
-                keyboardFocusedTodoID = lastTodo.id
-                isTodoHeaderFocused = false
-            } else {
-                keyboardFocusedTodoID = nil
-                isTodoHeaderFocused = true
-            }
-            return .listItem
+    /// Navigation order on each page is header, cards, then composer.
+    /// Returns true when the panel, rather than the composer, should receive key events.
+    func moveKeyboardFocus(up: Bool, fromComposer: Bool) -> Bool {
+        let ids = panelPage == .stash ? orderedVisibleNoteIDs : visibleTodos.map(\.id)
+        let focusedID = panelPage == .stash ? keyboardFocusedNoteID : keyboardFocusedTodoID
+        let nextIndex: Int
+        if fromComposer {
+            nextIndex = up ? ids.count - 1 : 0
+        } else if isPageHeaderFocused {
+            nextIndex = up ? -1 : 0
+        } else if let focusedID, let index = ids.firstIndex(of: focusedID) {
+            nextIndex = index + (up ? -1 : 1)
+        } else {
+            nextIndex = up ? ids.count - 1 : 0
         }
 
-        if origin == .stashComposer {
-            keyboardFocusedTodoID = nil
-            isTodoHeaderFocused = false
-            if let lastNote = notes.last {
-                keyboardFocusedNoteID = lastNote.id
-                return .listItem
-            }
-            if isTodoExpanded {
-                keyboardFocusedNoteID = nil
-                todoFocusRequestID += 1
-                return .shelfInput
-            }
-            isTodoHeaderFocused = true
-            return .listItem
-        }
+        keyboardFocusedNoteID = nil
+        keyboardFocusedTodoID = nil
+        isPageHeaderFocused = nextIndex < 0 || (fromComposer && ids.isEmpty)
+        if isPageHeaderFocused { return true }
 
-        // origin == .listItem
-        if isTodoHeaderFocused {
-            return .listItem
+        guard ids.indices.contains(nextIndex) else {
+            requestPageComposerFocus()
+            return false
         }
-
-        if let todoID = keyboardFocusedTodoID,
-           let idx = todos.firstIndex(where: { $0.id == todoID }) {
-            if idx > 0 {
-                keyboardFocusedTodoID = todos[idx - 1].id
-            } else {
-                keyboardFocusedTodoID = nil
-                isTodoHeaderFocused = true
-            }
-            return .listItem
+        if panelPage == .stash {
+            keyboardFocusedNoteID = ids[nextIndex]
+        } else {
+            keyboardFocusedTodoID = ids[nextIndex]
         }
-
-        if let noteID = keyboardFocusedNoteID,
-           let idx = notes.firstIndex(where: { $0.id == noteID }) {
-            if idx > 0 {
-                keyboardFocusedNoteID = notes[idx - 1].id
-                return .listItem
-            }
-            keyboardFocusedNoteID = nil
-            if isTodoExpanded {
-                todoFocusRequestID += 1
-                return .shelfInput
-            }
-            isTodoHeaderFocused = true
-            return .listItem
-        }
-
-        // Fallback when nothing is highlighted
-        if let lastNote = notes.last {
-            keyboardFocusedNoteID = lastNote.id
-            return .listItem
-        }
-        if isTodoExpanded {
-            todoFocusRequestID += 1
-            return .shelfInput
-        }
-        isTodoHeaderFocused = true
-        return .listItem
-    }
-
-    /// Spatial downward navigation:
-    /// Shelf header -> Shelf items (top..bottom) -> Shelf input (if expanded) -> Stash cards (top..bottom) -> Bottom Stash Composer.
-    func moveKeyboardFocusDown(from origin: KeyboardFocusZone) -> KeyboardFocusZone {
-        let notes = visibleNotes
-        let todos = isTodoExpanded ? visibleTodos : []
-
-        if origin == .shelfInput {
-            keyboardFocusedTodoID = nil
-            isTodoHeaderFocused = false
-            if let firstNote = notes.first {
-                keyboardFocusedNoteID = firstNote.id
-                return .listItem
-            }
-            keyboardFocusedNoteID = nil
-            composerFocusRequestID += 1
-            return .stashComposer
-        }
-
-        if origin == .stashComposer {
-            if let firstNote = notes.first {
-                keyboardFocusedNoteID = firstNote.id
-                return .listItem
-            }
-            if isTodoExpanded {
-                if let firstTodo = todos.first {
-                    keyboardFocusedTodoID = firstTodo.id
-                    return .listItem
-                }
-                todoFocusRequestID += 1
-                return .shelfInput
-            }
-            isTodoHeaderFocused = true
-            return .listItem
-        }
-
-        // origin == .listItem
-        if isTodoHeaderFocused {
-            isTodoHeaderFocused = false
-            if isTodoExpanded {
-                if let firstTodo = todos.first {
-                    keyboardFocusedTodoID = firstTodo.id
-                    return .listItem
-                }
-                todoFocusRequestID += 1
-                return .shelfInput
-            }
-            if let firstNote = notes.first {
-                keyboardFocusedNoteID = firstNote.id
-                return .listItem
-            }
-            composerFocusRequestID += 1
-            return .stashComposer
-        }
-
-        if let todoID = keyboardFocusedTodoID,
-           let idx = todos.firstIndex(where: { $0.id == todoID }) {
-            if idx < todos.count - 1 {
-                keyboardFocusedTodoID = todos[idx + 1].id
-                return .listItem
-            }
-            keyboardFocusedTodoID = nil
-            todoFocusRequestID += 1
-            return .shelfInput
-        }
-
-        if let noteID = keyboardFocusedNoteID,
-           let idx = notes.firstIndex(where: { $0.id == noteID }) {
-            if idx < notes.count - 1 {
-                keyboardFocusedNoteID = notes[idx + 1].id
-                return .listItem
-            }
-            keyboardFocusedNoteID = nil
-            composerFocusRequestID += 1
-            return .stashComposer
-        }
-
-        // Starting from Search: jump to first visible Stash note (or Shelf item / input)
-        if let firstNote = notes.first {
-            keyboardFocusedNoteID = firstNote.id
-            return .listItem
-        }
-        if isTodoExpanded {
-            if let firstTodo = todos.first {
-                keyboardFocusedTodoID = firstTodo.id
-                return .listItem
-            }
-            todoFocusRequestID += 1
-            return .shelfInput
-        }
-        return .listItem
+        return true
     }
 
     // MARK: - Contextual Cmd+K Action Palette
@@ -658,7 +515,7 @@ final class StashStore {
         var items: [StashActionItem] = [
             StashActionItem(
                 id: "panel.toggleTodo",
-                title: isTodoExpanded ? "Collapse Shelf" : "Expand Shelf",
+                title: panelPage == .shelf ? "Back to Stash" : "Open Shelf",
                 systemImage: "tray.full",
                 shortcutHint: "↵"
             ),

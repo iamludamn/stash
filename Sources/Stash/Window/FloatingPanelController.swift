@@ -41,8 +41,10 @@ final class StashFloatingPanel: NSPanel {
 final class FloatingPanelController {
     let panel: StashFloatingPanel
     var onKeyEvent: ((NSEvent) -> Bool)?
+    var onPageSwipe: ((Bool) -> Bool)?
 
-    private var keyMonitor: Any?
+    private var eventMonitor: Any?
+    private var pageSwipe = HorizontalPageSwipe()
     private var hudWindow: NSPanel?
     private var hudHideTask: Task<Void, Never>?
     private var editWindow: NSWindow?
@@ -59,11 +61,17 @@ final class FloatingPanelController {
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         self.panel.contentView = hosting
 
-        self.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        self.eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
             guard let self, self.panel.isVisible, event.window === self.panel else {
                 return event
             }
-            if self.onKeyEvent?(event) == true {
+            if event.type == .keyDown {
+                return self.onKeyEvent?(event) == true ? nil : event
+            }
+            guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return event }
+            if let towardShelf = self.pageSwipe.update(
+                phase: event.phase, x: event.scrollingDeltaX, y: event.scrollingDeltaY
+            ), self.onPageSwipe?(towardShelf) == true {
                 return nil
             }
             return event
@@ -71,9 +79,9 @@ final class FloatingPanelController {
     }
 
     func stop() {
-        if let m = keyMonitor {
+        if let m = eventMonitor {
             NSEvent.removeMonitor(m)
-            keyMonitor = nil
+            eventMonitor = nil
         }
     }
 
@@ -236,6 +244,34 @@ final class FloatingPanelController {
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         editWindow = win
+    }
+}
+
+struct HorizontalPageSwipe {
+    private var x: CGFloat = 0
+    private var y: CGFloat = 0
+    private var finished = true
+
+    /// True means scroll content left to reveal the Shelf page on the right.
+    mutating func update(phase: NSEvent.Phase, x deltaX: CGFloat, y deltaY: CGFloat) -> Bool? {
+        if phase.contains(.began) {
+            x = 0
+            y = 0
+            finished = false
+        }
+        if phase.contains(.ended) || phase.contains(.cancelled) {
+            finished = true
+        }
+        guard !finished, phase.contains(.began) || phase.contains(.changed) else { return nil }
+        x += deltaX
+        y += abs(deltaY)
+        if y >= 18 && y >= abs(x) {
+            finished = true
+            return nil
+        }
+        guard abs(x) >= 42, abs(x) > y * 1.5 else { return nil }
+        finished = true
+        return x < 0
     }
 }
 

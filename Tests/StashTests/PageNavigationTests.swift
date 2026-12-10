@@ -1,0 +1,46 @@
+import Foundation
+import Testing
+@testable import Stash
+
+@MainActor
+struct PageNavigationTests {
+    @Test func shelfNavigationStaysOnShelfAndPreservesDrafts() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let note = try #require(store.appendNote(content: "Stash item", sourceApp: nil))
+        let shelfItem = try #require(store.addTodo(title: "Shelf item"))
+        store.composerText = "Stash draft"
+        store.todoComposerText = "Shelf draft"
+
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: true))
+        #expect(store.keyboardFocusedNoteID == note.id)
+
+        store.showPage(.shelf)
+        #expect(store.isPageHeaderFocused)
+        #expect(store.keyboardFocusedNoteID == nil)
+        #expect(store.moveKeyboardFocus(up: false, fromComposer: false))
+        #expect(store.keyboardFocusedTodoID == shelfItem.id)
+        #expect(!store.moveKeyboardFocus(up: false, fromComposer: false))
+        #expect(store.todoFocusRequestID == 1)
+        #expect(store.composerFocusRequestID == 0)
+
+        store.resetFocusToComposer()
+        #expect(store.panelPage == .stash)
+        #expect(!store.hasAnyKeyboardFocus)
+        #expect(store.composerFocusRequestID == 1)
+        #expect(store.composerText == "Stash draft")
+        #expect(store.todoComposerText == "Shelf draft")
+    }
+
+    @Test func swipeSwitchesOnceAndIgnoresVerticalGestures() {
+        var swipe = HorizontalPageSwipe()
+        #expect(swipe.update(phase: .began, x: -15, y: 1) == nil)
+        #expect(swipe.update(phase: .changed, x: -30, y: 1) == true)
+        #expect(swipe.update(phase: .changed, x: -60, y: 0) == nil)
+        #expect(swipe.update(phase: .ended, x: 0, y: 0) == nil)
+        #expect(swipe.update(phase: .began, x: 5, y: 24) == nil)
+        #expect(swipe.update(phase: .changed, x: 60, y: 0) == nil)
+        #expect(swipe.update(phase: .began, x: 50, y: 0) == false)
+    }
+}

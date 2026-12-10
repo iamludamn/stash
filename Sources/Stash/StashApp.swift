@@ -71,6 +71,12 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         panelController.onKeyEvent = { [weak self] event in
             self?.handlePanelKeyEvent(event) ?? false
         }
+        panelController.onPageSwipe = { [weak self] towardShelf in
+            guard let self, !self.store.isActionPaletteOpen,
+                  self.store.editingNoteID == nil, self.store.editingTodoID == nil,
+                  (self.panelController.panel.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
+            return self.changePanelPage(to: towardShelf ? .shelf : .stash)
+        }
         setupStatusItem()
         setupHotkeys()
 
@@ -123,19 +129,13 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
     private func showPanelWithDefaultComposerFocus() {
         bridge.snapshotExternalTargetIfExternal()
-        store.clearSelection()
         store.resetFocusToComposer()
         panelController.focusForTyping()
     }
 
     private func dismissPanelAndRestoreFocus() {
-        store.keyboardFocusedNoteID = nil
-        store.keyboardFocusedTodoID = nil
-        store.isTodoHeaderFocused = false
-        store.editingNoteID = nil
-        store.editingTodoID = nil
-        store.isTodoExpanded = false
-        store.closeActionPalette()
+        store.showPage(.stash)
+        store.clearSelection()
         panelController.hide()
         bridge.reactivateLastExternalAppIfNeeded()
     }
@@ -222,17 +222,9 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 _ = store.deleteTodo(todoID)
             }
         case "panel.toggleTodo":
-            withAnimation(.easeOut(duration: 0.16)) {
-                store.toggleTodoExpanded(focusInputWhenOpening: true)
-            }
+            _ = changePanelPage(to: store.panelPage == .stash ? .shelf : .stash)
         case "panel.newTodo":
-            withAnimation(.easeOut(duration: 0.16)) {
-                if !store.isTodoExpanded {
-                    store.toggleTodoExpanded(focusInputWhenOpening: true)
-                } else {
-                    store.todoFocusRequestID += 1
-                }
-            }
+            store.showPage(.shelf, focusComposer: true)
         case "panel.clearDoneTodos":
             _ = store.clearCompletedTodos()
         case "panel.copyAllMarkdown":
@@ -242,6 +234,14 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         default:
             break
         }
+    }
+
+    @discardableResult
+    private func changePanelPage(to page: StashStore.PanelPage) -> Bool {
+        guard store.panelPage != page else { return false }
+        panelController.panel.makeFirstResponder(panelController.panel)
+        store.showPage(page)
+        return true
     }
 
     private func handlePanelKeyEvent(_ event: NSEvent) -> Bool {
@@ -326,42 +326,21 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        // Up Arrow (126): spatial navigation upward
-        // Bottom Stash Composer -> Stash cards -> Shelf input (if expanded) -> Shelf items -> Shelf header
-        if event.keyCode == 126 && !shiftHeld {
-            let origin: StashStore.KeyboardFocusZone
-            if let tv = panelController.panel.firstResponder as? SubmittingTextView, !store.hasAnyKeyboardFocus {
-                guard tv.isCaretOnFirstLine else { return false }
-                origin = (tv.composerRole == .shelf) ? .shelfInput : .stashComposer
-            } else {
-                origin = .listItem
+        if !shiftHeld && (event.keyCode == 123 || event.keyCode == 124) {
+            if let editor = panelController.panel.firstResponder as? NSTextView, !editor.string.isEmpty {
+                return false
             }
-
-            let destination = store.moveKeyboardFocusUp(from: origin)
-            if destination == .listItem {
-                panelController.panel.makeFirstResponder(panelController.panel)
-            }
-            return true
+            return changePanelPage(to: event.keyCode == 124 ? .shelf : .stash)
         }
 
-        // Down Arrow (125): spatial navigation downward
-        // Shelf header -> Shelf items -> Shelf input (if expanded) -> Stash cards -> Bottom Stash Composer
-        if event.keyCode == 125 && !shiftHeld {
-            let origin: StashStore.KeyboardFocusZone
-            if let tv = panelController.panel.firstResponder as? SubmittingTextView, !store.hasAnyKeyboardFocus {
-                if tv.composerRole == .shelf {
-                    guard tv.isCaretOnLastLine else { return false }
-                    origin = .shelfInput
-                } else {
-                    guard tv.string.isEmpty else { return false }
-                    origin = .stashComposer
-                }
-            } else {
-                origin = .listItem
+        if !shiftHeld && (event.keyCode == 126 || event.keyCode == 125) {
+            let up = event.keyCode == 126
+            let composer = panelController.panel.firstResponder as? SubmittingTextView
+            let fromComposer = composer != nil && !store.hasAnyKeyboardFocus
+            if fromComposer, let composer {
+                guard up ? composer.isCaretOnFirstLine : composer.string.isEmpty else { return false }
             }
-
-            let destination = store.moveKeyboardFocusDown(from: origin)
-            if destination == .listItem {
+            if store.moveKeyboardFocus(up: up, fromComposer: fromComposer) {
                 panelController.panel.makeFirstResponder(panelController.panel)
             }
             return true
@@ -369,12 +348,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
         // Return / Numpad Enter (36 / 76): execute primary action for whatever is highlighted
         if (event.keyCode == 36 || event.keyCode == 76) && !shiftHeld {
-            if store.isTodoHeaderFocused {
-                withAnimation(.easeOut(duration: 0.16)) {
-                    store.toggleTodoExpanded()
-                }
-                panelController.panel.makeFirstResponder(panelController.panel)
-                return true
+            if store.isPageHeaderFocused {
+                return changePanelPage(to: store.panelPage == .stash ? .shelf : .stash)
             }
             if let todoID = store.keyboardFocusedTodoID {
                 store.toggleTodoDone(todoID)
