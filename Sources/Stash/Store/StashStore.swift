@@ -430,7 +430,7 @@ final class StashStore {
 
     /// Vertical navigation moves between the cards and composer.
     /// Returns true when the panel, rather than the composer, should receive key events.
-    func moveKeyboardFocus(up: Bool, fromComposer: Bool) -> Bool {
+    func moveKeyboardFocus(up: Bool, fromComposer: Bool, extendingSelection: Bool = false) -> Bool {
         let ids = panelPage == .stash ? orderedVisibleNoteIDs : visibleTodos.map(\.id)
         let focusedID = panelPage == .stash ? keyboardFocusedNoteID : keyboardFocusedTodoID
         if fromComposer && ids.isEmpty { return false }
@@ -442,7 +442,8 @@ final class StashStore {
         } else if isPageHeaderFocused {
             nextIndex = 0
         } else if let focusedID, let index = ids.firstIndex(of: focusedID) {
-            nextIndex = up ? max(0, index - 1) : index + 1
+            nextIndex = index + (up ? -1 : 1)
+            if nextIndex < 0 || (extendingSelection && nextIndex == ids.count) { return true }
         } else {
             nextIndex = up ? ids.count - 1 : 0
         }
@@ -457,7 +458,7 @@ final class StashStore {
             return false
         }
         if panelPage == .stash {
-            selectNote(ids[nextIndex])
+            selectNote(ids[nextIndex], range: extendingSelection)
         } else {
             keyboardFocusedTodoID = ids[nextIndex]
         }
@@ -472,14 +473,11 @@ final class StashStore {
             var items: [StashActionItem] = []
             let imageCount = notes.count(where: { $0.imagePath != nil })
             let hasText = notes.contains { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            if hasText {
-                items.append(StashActionItem(id: "note.copy", title: imageCount > 0 ? "Copy Text" : "Copy", systemImage: "doc.on.doc"))
-                if notes.count > 1 {
-                    items.append(StashActionItem(id: "note.copyList", title: "Copy as List", systemImage: "list.number"))
-                }
+            if hasText || imageCount > 0 {
+                items.append(StashActionItem(id: "note.copy", title: "Copy", systemImage: "doc.on.doc"))
             }
-            if imageCount > 0 {
-                items.append(StashActionItem(id: "note.copyImage", title: imageCount == 1 ? "Copy Image" : "Copy Images", systemImage: "photo"))
+            if hasText && imageCount == 0 && notes.count > 1 {
+                items.append(StashActionItem(id: "note.copyList", title: "Copy as List", systemImage: "list.number"))
             }
             if imageCount <= 1, hasText || imageCount == 1 {
                 items.append(StashActionItem(id: "note.popInsert", title: "Insert into \(targetAppName)", systemImage: "arrow.up.left.square"))
@@ -602,38 +600,48 @@ final class StashStore {
         return (text, imgData, Set(notes.map(\.id)))
     }
 
-    func copyNotes(asList: Bool) {
-        let text = selectedNotesInOrder().map(\.content)
+    func copyNotes(asList: Bool, to pasteboard: NSPasteboard = .general) {
+        let notes = selectedNotesInOrder()
+        let text = notes.map(\.content)
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        guard !text.isEmpty else { return }
-
         let output = asList
             ? text.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
             : text.joined(separator: "\n\n")
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(output, forType: .string)
-        flashStatus(asList ? "Copied \(text.count) as list" : "Copied")
-    }
+        let item = NSPasteboardItem()
+        if !output.isEmpty { item.setString(output, forType: .string) }
 
-    func copySelectedImages() {
-        let images = selectedNotesInOrder().filter { $0.imagePath != nil }
-        let data = images.compactMap(imageData(for:))
-        guard !images.isEmpty, data.count == images.count else {
-            flashStatus("Screenshot unavailable — cards kept")
-            return
+        let imageNotes = notes.filter { $0.imagePath != nil }
+        if !asList && !imageNotes.isEmpty {
+            let richText = NSMutableAttributedString(string: "")
+            var images: [Data] = []
+            for note in notes {
+                let hasText = !note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                guard hasText || note.imagePath != nil else { continue }
+                if richText.length > 0 { richText.append(NSAttributedString(string: "\n\n")) }
+                if hasText { richText.append(NSAttributedString(string: note.content)) }
+                if note.imagePath != nil {
+                    guard let image = imageData(for: note) else {
+                        flashStatus("Screenshot unavailable — cards kept")
+                        return
+                    }
+                    images.append(image)
+                    if hasText { richText.append(NSAttributedString(string: "\n")) }
+                    let file = FileWrapper(regularFileWithContents: image)
+                    file.preferredFilename = "Screenshot-\(images.count).png"
+                    richText.append(NSAttributedString(attachment: NSTextAttachment(fileWrapper: file)))
+                }
+            }
+            guard let rtfd = richText.rtfd(from: NSRange(location: 0, length: richText.length)) else {
+                flashStatus("Couldn't copy cards")
+                return
+            }
+            item.setData(rtfd, forType: .rtfd)
+            if images.count == 1 { item.setData(images[0], forType: .png) }
         }
-        if let first = data.first, data.count == 1 {
-            copyImageData(first)
-            return
-        }
-        let items = data.map { png in
-            let item = NSPasteboardItem()
-            item.setData(png, forType: .png)
-            return item
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects(items)
-        flashStatus("Copied \(items.count) images")
+        guard !item.types.isEmpty else { return }
+        pasteboard.clearContents()
+        let copied = pasteboard.writeObjects([item])
+        flashStatus(copied ? "Copied" : "Couldn't copy cards")
     }
 
     func toggleDone(ids: Set<UUID>) {

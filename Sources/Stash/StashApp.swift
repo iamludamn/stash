@@ -153,8 +153,6 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             store.copyNotes(asList: false)
         case "note.copyList":
             store.copyNotes(asList: true)
-        case "note.copyImage":
-            store.copySelectedImages()
         case "note.annotate":
             if let noteID = activeNoteID, let note = store.note(for: noteID) {
                 reannotateExistingNote(note)
@@ -302,6 +300,11 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
         if mods == .command && !shiftHeld {
             switch event.charactersIgnoringModifiers {
+            case "c" where store.panelPage == .stash
+                && !(panelController.panel.firstResponder is NSTextView)
+                && !store.selectedNoteIDs.isEmpty:
+                store.copyNotes(asList: false)
+                return true
             case "1":
                 _ = changePanelPage(to: .stash)
                 return true
@@ -338,13 +341,16 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        if !shiftHeld && (event.keyCode == 126 || event.keyCode == 125) {
+        if event.keyCode == 126 || event.keyCode == 125 {
             let up = event.keyCode == 126
+            if shiftHeld && (store.panelPage != .stash || store.keyboardFocusedNoteID == nil) {
+                return false
+            }
             let fromComposer = composer != nil && !store.hasAnyKeyboardFocus
             if fromComposer, let composer {
                 guard up ? composer.isCaretOnFirstLine : composer.string.isEmpty else { return false }
             }
-            if store.moveKeyboardFocus(up: up, fromComposer: fromComposer) {
+            if store.moveKeyboardFocus(up: up, fromComposer: fromComposer, extendingSelection: shiftHeld) {
                 panelController.panel.makeFirstResponder(panelController.panel)
             }
             return true

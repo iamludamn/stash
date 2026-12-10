@@ -20,6 +20,7 @@ The build script accepts an optional destination as its second argument. It uses
 - Press left and right **Shift** together to capture selected text or a draft from a focused editor. With no suitable text, Stash opens a screenshot for annotation. Press **⌘↩** to save it directly to the list.
 - Double-tap **Right Shift** to show or hide the panel. The composer is focused when the shortcut opens Stash. Right-click the menu bar icon and choose **Settings…** to customize either global shortcut.
 - Use **↑** or **↓** to select a card, then press **Return** to paste its text and image into the original input and remove the card. Clicking the card's body does the same. When Stash can't identify an editable target, it copies the content to the clipboard and keeps the card. Click the circle to toggle selection, or **Shift-click** to select a range. Press **⌘K** for actions on the selection.
+- With a Stash card selected, use **Shift–↑** or **Shift–↓** to extend the selection. **⌘C** or **Copy** in the action menu copies the selected cards together. Editors that accept rich text attachments can paste the text and images together. Plain-text fields receive the text.
 - Switch between **Stash** and **Shelf** with **←** and **→**, the centered tabs, or **⌘1** and **⌘2**. In a composer with text, **←** and **→** move the cursor. Use **↑** and **↓** for the list and composer. Press **⌘K** for contextual actions or **⌘Z** to undo a recent change.
 
 ## Permissions and storage

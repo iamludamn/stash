@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import Stash
 
@@ -61,7 +61,58 @@ struct SelectionTests {
         #expect(store.payloadForInsert(noteID: clicked.id)?.imageData == image)
     }
 
-    @Test func menuOffersImagesSeparatelyAndKeepsUnsupportedInsertOut() throws {
+    @Test func keyboardRangeExpandsAndContractsAroundTheAnchor() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let first = try #require(store.appendNote(content: "First", sourceApp: nil))
+        let middle = try #require(store.appendNote(content: "Middle", sourceApp: nil))
+        let last = try #require(store.appendNote(content: "Last", sourceApp: nil))
+
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: true))
+        #expect(store.selectedNoteIDs == [last.id])
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: false, extendingSelection: true))
+        #expect(store.selectedNoteIDs == [middle.id, last.id])
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: false, extendingSelection: true))
+        #expect(store.selectedNoteIDs == [first.id, middle.id, last.id])
+        #expect(store.moveKeyboardFocus(up: false, fromComposer: false, extendingSelection: true))
+        #expect(store.selectedNoteIDs == [middle.id, last.id])
+        #expect(store.moveKeyboardFocus(up: false, fromComposer: false, extendingSelection: true))
+        #expect(store.moveKeyboardFocus(up: false, fromComposer: false, extendingSelection: true))
+        #expect(store.selectedNoteIDs == [last.id])
+    }
+
+    @Test func copyWritesTextAndImagesAsOneRichPayload() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII="))
+        let first = try #require(store.appendScreenshot(pngData: png, caption: "Caption"))
+        let second = try #require(store.appendNote(content: "Text", sourceApp: nil))
+        let third = try #require(store.appendScreenshot(pngData: png, caption: ""))
+        store.selectNote(first.id)
+        store.selectNote(third.id, range: true)
+        #expect(store.selectedNoteIDs.contains(second.id))
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        store.copyNotes(asList: false, to: pasteboard)
+        let items = try #require(pasteboard.pasteboardItems)
+        #expect(items.count == 1)
+        #expect(items.first?.string(forType: .string) == "Caption\n\nText")
+        let rtfd = try #require(items.first?.data(forType: .rtfd))
+        let richText = try NSAttributedString(data: rtfd, options: [.documentType: NSAttributedString.DocumentType.rtfd], documentAttributes: nil)
+        #expect(richText.string == "Caption\n\u{FFFC}\n\nText\n\n\u{FFFC}")
+        var images: [Data] = []
+        richText.enumerateAttribute(.attachment, in: NSRange(location: 0, length: richText.length)) { value, _, _ in
+            if let image = (value as? NSTextAttachment)?.fileWrapper?.regularFileContents {
+                images.append(image)
+            }
+        }
+        #expect(images == [png, png])
+    }
+
+    @Test func menuOffersUnifiedCopyAndKeepsUnsupportedInsertOut() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = StashStore(storageDirectory: directory)
@@ -71,7 +122,8 @@ struct SelectionTests {
         #expect(store.payloadForInsert() == nil)
         store.selectNote(next.id, additive: true)
         let actions = store.currentActionPaletteItems(targetAppName: "Test").map(\.id)
-        #expect(actions.contains("note.copyImage"))
+        #expect(!actions.contains("note.copyImage"))
+        #expect(!actions.contains("note.copyList"))
         #expect(actions.contains("note.copy"))
         #expect(!actions.contains("note.popInsert"))
         #expect(store.document.notes.count == 2)
