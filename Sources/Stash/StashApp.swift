@@ -43,6 +43,10 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 self.panelController.panel.makeFirstResponder(self.panelController.panel)
                 self.panelController.focusForTyping()
             },
+            onInsertNote: { [weak self] noteID in
+                guard let self, let payload = self.store.payloadForInsert(noteID: noteID) else { return }
+                self.executePopAndPaste(payload: payload)
+            },
             onExecuteActionItem: { [weak self] actionID in
                 self?.executeActionPaletteItem(actionID)
             }

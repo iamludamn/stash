@@ -12,6 +12,7 @@ struct ContentView: View {
     var captureShortcutLabel: () -> String
     var onRequestTypingFocus: () -> Void
     var onRequestPanelFocus: () -> Void
+    var onInsertNote: (UUID) -> Void
     var onExecuteActionItem: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -104,15 +105,17 @@ struct ContentView: View {
                                 NoteCardView(
                                     note: note,
                                     imageURL: store.imageURL(for: note),
-                                    isSelected: store.selectedNoteIDs.contains(note.id) || store.keyboardFocusedNoteID == note.id,
+                                    isSelected: store.selectedNoteIDs.contains(note.id),
+                                    isKeyboardFocused: store.keyboardFocusedNoteID == note.id,
                                     isExpanded: store.expandedNoteIDs.contains(note.id),
                                     isEditing: store.editingNoteID == note.id,
                                     isCompleting: completion,
                                     editDraft: $inlineEditDraft,
                                     onSelect: { flags in
                                         onRequestPanelFocus()
-                                        store.selectNote(note.id, additive: flags.contains(.command), range: flags.contains(.shift))
+                                        store.selectNote(note.id, additive: true, range: flags.contains(.shift))
                                     },
+                                    onInsert: { onInsertNote(note.id) },
                                     onCommitEdit: {
                                         store.updateNote(id: note.id, content: inlineEditDraft)
                                         store.editingNoteID = nil
@@ -552,11 +555,13 @@ private struct NoteCardView: View {
     let note: StashNote
     let imageURL: URL?
     let isSelected: Bool
+    let isKeyboardFocused: Bool
     let isExpanded: Bool
     let isEditing: Bool
     let isCompleting: Bool
     @Binding var editDraft: String
     let onSelect: (NSEvent.ModifierFlags) -> Void
+    let onInsert: () -> Void
     let onCommitEdit: () -> Void
     let onCancelEdit: () -> Void
 
@@ -565,6 +570,46 @@ private struct NoteCardView: View {
     private var showsCompletedStyle: Bool { note.isDone && !isCompleting }
 
     var body: some View {
+        Group {
+            if isEditing {
+                cardContent
+            } else {
+                Button {
+                    let flags = NSApp.currentEvent?.modifierFlags ?? []
+                    if flags.contains(.command) || flags.contains(.shift) {
+                        onSelect(flags)
+                    } else {
+                        onInsert()
+                    }
+                } label: {
+                    cardContent
+                        .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Inserts this card into the focused input")
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            Button {
+                onSelect(NSApp.currentEvent?.modifierFlags ?? [])
+            } label: {
+                let isChecked = isSelected || isCompleting
+                Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(isChecked ? Color.accentColor : Color.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isSelected ? "Deselect card" : "Select card")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .padding(.leading, 6)
+            .padding(.top, 7)
+            .disabled(isEditing)
+        }
+    }
+
+    private var cardContent: some View {
         HStack(alignment: .top, spacing: 10) {
             if isEditing {
                 TextField("", text: $editDraft, axis: .vertical)
@@ -611,24 +656,8 @@ private struct NoteCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.trailing, 16)
-        .modifier(QueueCardSurface(isFocused: isSelected, isDone: showsCompletedStyle))
-        .overlay(alignment: .topTrailing) {
-            if isSelected || isCompleting {
-                Image(systemName: isCompleting ? "checkmark.circle.fill" : "checkmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .padding(12)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .onTapGesture {
-            guard !isEditing else { return }
-            onSelect(NSApp.currentEvent?.modifierFlags ?? [])
-        }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .padding(.leading, 22)
+        .modifier(QueueCardSurface(isFocused: isSelected || isKeyboardFocused, isDone: showsCompletedStyle))
     }
 }
 

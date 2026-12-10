@@ -581,8 +581,8 @@ final class StashStore {
         visibleNotes.filter { selectedNoteIDs.contains($0.id) }
     }
 
-    func payloadForInsert() -> (text: String, imageData: Data?, ids: Set<UUID>)? {
-        let notes = selectedNotesInOrder()
+    func payloadForInsert(noteID: UUID? = nil) -> (text: String, imageData: Data?, ids: Set<UUID>)? {
+        let notes = noteID.map { id in visibleNotes.filter { $0.id == id } } ?? selectedNotesInOrder()
         guard !notes.isEmpty else { return nil }
         let imageNotes = notes.filter { $0.imagePath != nil }
         if imageNotes.count > 1 {

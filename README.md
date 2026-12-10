@@ -19,7 +19,7 @@ The build script accepts an optional destination as its second argument. It uses
 
 - Press left and right **Shift** together to capture selected text or a draft from a focused editor. With no suitable text, Stash opens a screenshot for annotation. Press **⌘↩** to save it directly to the list.
 - Double-tap **Right Shift** to show or hide the panel. Right-click the menu bar icon and choose **Settings…** to customize either global shortcut.
-- Click a Stash card to select it, **⌘-click** to add or remove a card, or **Shift-click** to select a range. Press **⌘K** for actions including copy, insert, complete, and delete. Insert pastes into the focused input. When Stash can't identify an editable target, it keeps the selected cards and copies their content to the clipboard.
+- Click the circle on a Stash card to toggle its selection, or **Shift-click** to select a range. Press **⌘K** for actions including copy, insert, complete, and delete. Click a card's body to paste its text and image into the focused input and remove that card. When Stash can't identify an editable target, it copies the content to the clipboard and keeps the card.
 - Switch between **Stash** and **Shelf** with the centered tabs or **⌘1** and **⌘2**. Press **Tab** to focus the tabs, then **←** or **→** to switch and **↓** to enter the list. Press **⌘K** for contextual actions or **⌘Z** to undo a recent change.
 
 ## Permissions and storage

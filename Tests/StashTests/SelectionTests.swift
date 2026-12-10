@@ -38,6 +38,29 @@ struct SelectionTests {
         #expect(store.document.todos.isEmpty)
     }
 
+    @Test func directlyInsertingACardUsesOnlyItsTextAndImage() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let first = try #require(store.appendNote(content: "First", sourceApp: nil))
+        let second = try #require(store.appendNote(content: "Second", sourceApp: nil))
+        let image = Data([1, 2, 3])
+        let clicked = try #require(store.appendScreenshot(pngData: image, caption: "Caption"))
+        store.selectNote(first.id, additive: true)
+        store.selectNote(second.id, additive: true)
+
+        let payload = try #require(store.payloadForInsert(noteID: clicked.id))
+        #expect(payload.text == "Caption")
+        #expect(payload.imageData == image)
+        #expect(payload.ids == [clicked.id])
+        #expect(store.selectedNoteIDs == [first.id, second.id])
+
+        #expect(store.deleteNotes(payload.ids, action: "Inserted"))
+        #expect(store.document.notes.map(\.id) == [first.id, second.id])
+        #expect(store.undoLastChange())
+        #expect(store.payloadForInsert(noteID: clicked.id)?.imageData == image)
+    }
+
     @Test func menuOffersImagesSeparatelyAndKeepsUnsupportedInsertOut() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
