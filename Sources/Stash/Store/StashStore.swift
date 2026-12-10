@@ -32,6 +32,7 @@ final class StashStore {
     }
     var composerText: String = ""
     var composerFocusRequestID: Int = 0
+    private(set) var stashScrollToEndRequestID: Int = 0
 
     // Longer-term Todo drawer (collapsed by default at top of panel; toggled via click or Cmd+K)
     enum PanelPage {
@@ -420,6 +421,7 @@ final class StashStore {
 
     func prepareForPanelOpening() {
         showPage(.stash, focusComposer: true)
+        stashScrollToEndRequestID += 1
     }
 
     var hasAnyKeyboardFocus: Bool {

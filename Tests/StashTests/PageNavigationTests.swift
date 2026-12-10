@@ -44,12 +44,15 @@ struct PageNavigationTests {
         store.prepareForPanelOpening()
         #expect(!store.hasAnyKeyboardFocus)
         #expect(store.selectedNoteIDs.isEmpty)
+        #expect(store.stashScrollToEndRequestID == 1)
         #expect(store.moveKeyboardFocus(up: true, fromComposer: true))
         #expect(store.selectedNoteIDs == [last.id])
         #expect(store.moveKeyboardFocus(up: true, fromComposer: false))
         #expect(store.selectedNoteIDs == [first.id])
         let focusedID = try #require(store.keyboardFocusedNoteID)
         #expect(store.payloadForInsert(noteID: focusedID)?.ids == [first.id])
+        store.prepareForPanelOpening()
+        #expect(store.stashScrollToEndRequestID == 2)
     }
 
     @Test func swipeSwitchesOnceAndIgnoresVerticalGestures() {

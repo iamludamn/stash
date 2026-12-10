@@ -6,6 +6,10 @@ private enum QueueLayout {
     static let rowSpacing: CGFloat = 8
 }
 
+private enum StashScrollTarget {
+    case end
+}
+
 struct ContentView: View {
     @Bindable var store: StashStore
     var targetAppNameProvider: () -> String
@@ -144,10 +148,14 @@ struct ContentView: View {
                             .frame(height: 8)
                             .contentShape(Rectangle())
                             .onTapGesture { store.clearSelection() }
+                            .id(StashScrollTarget.end)
                     }
                     .padding(.horizontal, QueueLayout.horizontalInset)
                     .padding(.top, 6)
                     .padding(.bottom, 4)
+                }
+                .onChange(of: store.stashScrollToEndRequestID, initial: true) { _, _ in
+                    proxy.scrollTo(StashScrollTarget.end, anchor: .bottom)
                 }
                 .onChange(of: store.document.notes.count) { _, _ in
                     if let lastID = store.orderedVisibleNoteIDs.last {
