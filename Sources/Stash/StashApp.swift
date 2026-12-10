@@ -348,7 +348,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             }
             let fromComposer = composer != nil && !store.hasAnyKeyboardFocus
             if fromComposer, let composer {
-                guard up ? composer.isCaretOnFirstLine : composer.string.isEmpty else { return false }
+                guard up && composer.isCaretOnFirstLine else { return false }
             }
             if store.moveKeyboardFocus(up: up, fromComposer: fromComposer, extendingSelection: shiftHeld) {
                 panelController.panel.makeFirstResponder(panelController.panel)

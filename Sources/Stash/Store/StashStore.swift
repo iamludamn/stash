@@ -428,22 +428,22 @@ final class StashStore {
         keyboardFocusedNoteID != nil || keyboardFocusedTodoID != nil || isPageHeaderFocused
     }
 
-    /// Vertical navigation moves between the cards and composer.
+    /// Up enters the list from the composer. Within the list, navigation stops at either end.
     /// Returns true when the panel, rather than the composer, should receive key events.
     func moveKeyboardFocus(up: Bool, fromComposer: Bool, extendingSelection: Bool = false) -> Bool {
         let ids = panelPage == .stash ? orderedVisibleNoteIDs : visibleTodos.map(\.id)
         let focusedID = panelPage == .stash ? keyboardFocusedNoteID : keyboardFocusedTodoID
-        if fromComposer && ids.isEmpty { return false }
+        if fromComposer && (!up || ids.isEmpty) { return false }
         if isPageHeaderFocused && up { return true }
 
         let nextIndex: Int
         if fromComposer {
-            nextIndex = up ? ids.count - 1 : 0
+            nextIndex = ids.count - 1
         } else if isPageHeaderFocused {
             nextIndex = 0
         } else if let focusedID, let index = ids.firstIndex(of: focusedID) {
             nextIndex = index + (up ? -1 : 1)
-            if nextIndex < 0 || (extendingSelection && nextIndex == ids.count) { return true }
+            if !ids.indices.contains(nextIndex) { return true }
         } else {
             nextIndex = up ? ids.count - 1 : 0
         }
