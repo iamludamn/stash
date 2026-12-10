@@ -6,16 +6,6 @@ private enum QueueLayout {
     static let rowSpacing: CGFloat = 8
 }
 
-private struct PageHeaderLayout: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-            .frame(height: 28)
-            .padding(.horizontal, QueueLayout.horizontalInset + 12)
-            .padding(.top, 12)
-            .padding(.bottom, 6)
-    }
-}
-
 struct ContentView: View {
     @Bindable var store: StashStore
     var targetAppNameProvider: () -> String
@@ -35,7 +25,7 @@ struct ContentView: View {
     @State private var isComposerFocused: Bool = false
     @State private var composerHeight: CGFloat = 20
     @State private var isTodoComposerFocused: Bool = false
-    @State private var todoComposerHeight: CGFloat = 19
+    @State private var todoComposerHeight: CGFloat = 20
     @State private var inlineEditDraft: String = ""
     @State private var todoEditDraft: String = ""
 
@@ -66,19 +56,19 @@ struct ContentView: View {
                         : Color.white.opacity(0.42))
                 )
 
-            GeometryReader { geometry in
-                let width = geometry.size.width
+            VStack(spacing: 0) {
+                pageTabs
                 ZStack {
                     stashPage
-                        .offset(x: store.panelPage == .stash ? 0 : -width)
+                        .opacity(store.panelPage == .stash ? 1 : 0)
                         .allowsHitTesting(store.panelPage == .stash)
                         .accessibilityHidden(store.panelPage != .stash)
                     shelfPage
-                        .offset(x: store.panelPage == .shelf ? 0 : width)
+                        .opacity(store.panelPage == .shelf ? 1 : 0)
                         .allowsHitTesting(store.panelPage == .shelf)
                         .accessibilityHidden(store.panelPage != .shelf)
                 }
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: store.panelPage)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: store.panelPage)
             }
 
             if store.isActionPaletteOpen {
@@ -112,14 +102,6 @@ struct ContentView: View {
 
     private var stashPage: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Stash")
-                    .font(.system(size: 12, weight: .semibold))
-                Spacer()
-                pageButton("Shelf", icon: "chevron.right", destination: .shelf, count: store.pendingTodoCount)
-            }
-            .modifier(PageHeaderLayout())
-
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -239,29 +221,20 @@ struct ContentView: View {
             }
 
             statusMessage
-            composerCard
-                .padding(.horizontal, QueueLayout.horizontalInset)
-                .padding(.top, 4)
-                .padding(.bottom, 12)
+            composerCard(
+                text: $store.composerText,
+                isFocused: $isComposerFocused,
+                height: $composerHeight,
+                placeholder: "Add a note or a prompt",
+                focusTrigger: store.composerFocusRequestID,
+                onFocus: { store.composerFocusRequestID += 1 },
+                onSubmit: { _ = store.submitComposer() }
+            )
         }
     }
 
     private var shelfPage: some View {
         VStack(spacing: 0) {
-            HStack {
-                pageButton("Stash", icon: "chevron.left", destination: .stash)
-                Spacer()
-                Text("Shelf")
-                    .font(.system(size: 12, weight: .semibold))
-                if store.completedTodoCount > 0 {
-                    Button("Clear done") { _ = store.clearCompletedTodos() }
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .buttonStyle(.plain)
-                }
-            }
-            .modifier(PageHeaderLayout())
-
             if store.visibleTodos.isEmpty {
                 Text("Shelf is empty")
                     .font(.system(size: 12.5, weight: .medium))
@@ -324,70 +297,73 @@ struct ContentView: View {
             }
 
             statusMessage
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .padding(.top, 4)
-
-                ComposerTextView(
-                    text: $store.todoComposerText,
-                    isFocused: $isTodoComposerFocused,
-                    contentHeight: $todoComposerHeight,
-                    placeholder: "Add to Shelf…",
-                    focusTrigger: store.todoFocusRequestID,
-                    minHeight: 19,
-                    maxHeight: 54,
-                    onSubmit: {
-                        _ = store.submitTodoComposer()
-                    }
-                )
-                .frame(height: todoComposerHeight)
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .background(alignment: .bottom) {
-                if isTodoComposerFocused {
-                    Rectangle()
-                        .fill(Color.accentColor.opacity(0.6))
-                        .frame(height: 1)
-                }
-            }
-            .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded {
-                store.keyboardFocusedNoteID = nil
-                store.keyboardFocusedTodoID = nil
-                store.isPageHeaderFocused = false
-                store.closeActionPalette()
-                onRequestTypingFocus()
-                store.todoFocusRequestID += 1
-            })
-            .padding(.horizontal, QueueLayout.horizontalInset)
-            .padding(.bottom, 12)
+            composerCard(
+                text: $store.todoComposerText,
+                isFocused: $isTodoComposerFocused,
+                height: $todoComposerHeight,
+                placeholder: "Add to Shelf…",
+                focusTrigger: store.todoFocusRequestID,
+                onFocus: { store.todoFocusRequestID += 1 },
+                onSubmit: { _ = store.submitTodoComposer() }
+            )
         }
     }
 
-    private func pageButton(_ title: String, icon: String, destination: StashStore.PanelPage, count: Int = 0) -> some View {
-        Button {
-            onRequestPanelFocus()
-            store.showPage(destination)
-        } label: {
-            HStack(spacing: 6) {
-                if destination == .stash { Image(systemName: icon) }
-                Text(title)
-                if count > 0 {
-                    Text("\(count)")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                if destination == .shelf { Image(systemName: icon) }
+    private var pageTabs: some View {
+        let tabWidth: CGFloat = 64
+
+        return HStack(spacing: 0) {
+            pageTab("Stash", page: .stash)
+                .frame(width: tabWidth)
+            pageTab("Shelf", page: .shelf)
+                .frame(width: tabWidth)
+        }
+        .overlay(alignment: .bottomLeading) {
+            Capsule()
+                .fill(Color.accentColor)
+                .frame(width: tabWidth - 16, height: 2)
+                .offset(x: 8 + (store.panelPage == .shelf ? tabWidth : 0))
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.panelPage)
+                .allowsHitTesting(false)
+        }
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .trailing) {
+            if store.panelPage == .shelf && store.completedTodoCount > 0 {
+                Button("Clear done") { _ = store.clearCompletedTodos() }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                    .padding(.trailing, 4)
             }
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(store.isPageHeaderFocused && store.panelPage != destination ? Color.accentColor : .primary)
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
+        }
+        .padding(.horizontal, QueueLayout.horizontalInset)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+    }
+
+    private func pageTab(_ title: String, page: StashStore.PanelPage) -> some View {
+        let isSelected = store.panelPage == page
+        let hasKeyboardFocus = isSelected && store.isPageHeaderFocused
+        return Button {
+            onRequestPanelFocus()
+            store.showPage(page)
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(isSelected ? Color.primary : .secondary)
+                .frame(maxWidth: .infinity)
+                .frame(height: 28)
+                .background {
+                    if hasKeyboardFocus {
+                        RoundedRectangle(cornerRadius: 6)
+                            .fill(Color.accentColor.opacity(0.14))
+                            .padding(.horizontal, 4)
+                    }
+                }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     @ViewBuilder private var statusMessage: some View {
@@ -498,7 +474,15 @@ struct ContentView: View {
 
     // MARK: - Bottom Composer Card (Compact Single-Line, Auto-Grows on Multi-Line)
 
-    private var composerCard: some View {
+    private func composerCard(
+        text: Binding<String>,
+        isFocused: Binding<Bool>,
+        height: Binding<CGFloat>,
+        placeholder: String,
+        focusTrigger: Int,
+        onFocus: @escaping () -> Void,
+        onSubmit: @escaping () -> Void
+    ) -> some View {
         HStack(alignment: .top, spacing: 9) {
             Circle()
                 .stroke(Color.secondary.opacity(0.45), lineWidth: 1.25)
@@ -506,18 +490,14 @@ struct ContentView: View {
                 .padding(.top, 2.5)
 
             ComposerTextView(
-                text: $store.composerText,
-                isFocused: $isComposerFocused,
-                contentHeight: $composerHeight,
-                placeholder: "Add a note or a prompt",
-                focusTrigger: store.composerFocusRequestID,
-                minHeight: 20,
-                maxHeight: 84,
-                onSubmit: {
-                    store.submitComposer()
-                }
+                text: text,
+                isFocused: isFocused,
+                contentHeight: height,
+                placeholder: placeholder,
+                focusTrigger: focusTrigger,
+                onSubmit: onSubmit
             )
-            .frame(height: composerHeight)
+            .frame(height: height.wrappedValue)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
@@ -532,14 +512,14 @@ struct ContentView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 13, style: .continuous)
                 .stroke(
-                    isComposerFocused
+                    isFocused.wrappedValue
                         ? Color.accentColor.opacity(0.85)
                         : Color.primary.opacity(0.08),
-                    lineWidth: isComposerFocused ? 1.75 : 0.75
+                    lineWidth: isFocused.wrappedValue ? 1.75 : 0.75
                 )
         )
         .shadow(
-            color: isComposerFocused ? Color.accentColor.opacity(0.16) : .clear,
+            color: isFocused.wrappedValue ? Color.accentColor.opacity(0.16) : .clear,
             radius: 3,
             y: 0
         )
@@ -549,8 +529,11 @@ struct ContentView: View {
             store.isPageHeaderFocused = false
             store.closeActionPalette()
             onRequestTypingFocus()
-            store.composerFocusRequestID += 1
+            onFocus()
         })
+        .padding(.horizontal, QueueLayout.horizontalInset)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
     }
 
     private var emptyState: some View {

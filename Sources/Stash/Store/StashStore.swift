@@ -120,10 +120,6 @@ final class StashStore {
         document.todos
     }
 
-    var pendingTodoCount: Int {
-        document.todos.filter { !$0.isDone }.count
-    }
-
     var completedTodoCount: Int {
         document.todos.filter(\.isDone).count
     }

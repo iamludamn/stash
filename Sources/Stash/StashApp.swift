@@ -316,9 +316,32 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
 
+        let shiftHeld = event.modifierFlags.contains(.shift)
+
+        if mods == .command && !shiftHeld {
+            switch event.charactersIgnoringModifiers {
+            case "1":
+                _ = changePanelPage(to: .stash)
+                return true
+            case "2":
+                _ = changePanelPage(to: .shelf)
+                return true
+            default:
+                break
+            }
+        }
+
         guard mods.isEmpty else { return false }
 
-        let shiftHeld = event.modifierFlags.contains(.shift)
+        if event.keyCode == 48 { // Tab
+            if store.isPageHeaderFocused {
+                store.showPage(store.panelPage, focusComposer: true)
+            } else {
+                panelController.panel.makeFirstResponder(panelController.panel)
+                store.showPage(store.panelPage)
+            }
+            return true
+        }
 
         // Esc closes Stash and restores focus to the previous external app
         if event.keyCode == 53 && !shiftHeld {
@@ -326,11 +349,9 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        if !shiftHeld && (event.keyCode == 123 || event.keyCode == 124) {
-            if let editor = panelController.panel.firstResponder as? NSTextView, !editor.string.isEmpty {
-                return false
-            }
-            return changePanelPage(to: event.keyCode == 124 ? .shelf : .stash)
+        if store.isPageHeaderFocused && !shiftHeld && (event.keyCode == 123 || event.keyCode == 124) {
+            _ = changePanelPage(to: event.keyCode == 124 ? .shelf : .stash)
+            return true
         }
 
         if !shiftHeld && (event.keyCode == 126 || event.keyCode == 125) {
@@ -349,7 +370,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         // Return / Numpad Enter (36 / 76): execute primary action for whatever is highlighted
         if (event.keyCode == 36 || event.keyCode == 76) && !shiftHeld {
             if store.isPageHeaderFocused {
-                return changePanelPage(to: store.panelPage == .stash ? .shelf : .stash)
+                return true
             }
             if let todoID = store.keyboardFocusedTodoID {
                 store.toggleTodoDone(todoID)
