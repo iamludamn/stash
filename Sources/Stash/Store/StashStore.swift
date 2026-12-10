@@ -419,6 +419,12 @@ final class StashStore {
         isPageHeaderFocused = false
     }
 
+    func toggleFocusedNoteSelection() {
+        guard panelPage == .stash, let id = keyboardFocusedNoteID else { return }
+        selectNote(id, additive: true)
+        keyboardFocusedNoteID = id
+    }
+
     func prepareForPanelOpening() {
         showPage(.stash, focusComposer: true)
         stashScrollToEndRequestID += 1
@@ -430,7 +436,12 @@ final class StashStore {
 
     /// Up enters the list from the composer. Within the list, navigation stops at either end.
     /// Returns true when the panel, rather than the composer, should receive key events.
-    func moveKeyboardFocus(up: Bool, fromComposer: Bool, extendingSelection: Bool = false) -> Bool {
+    func moveKeyboardFocus(
+        up: Bool,
+        fromComposer: Bool,
+        extendingSelection: Bool = false,
+        addingToSelection: Bool = false
+    ) -> Bool {
         let ids = panelPage == .stash ? orderedVisibleNoteIDs : visibleTodos.map(\.id)
         let focusedID = panelPage == .stash ? keyboardFocusedNoteID : keyboardFocusedTodoID
         if fromComposer && (!up || ids.isEmpty) { return false }
@@ -457,7 +468,12 @@ final class StashStore {
             requestPageComposerFocus()
             return false
         }
-        if panelPage == .stash {
+        if panelPage == .stash && addingToSelection {
+            let id = ids[nextIndex]
+            selectedNoteIDs.insert(id)
+            keyboardFocusedNoteID = id
+            lastSelectedNoteID = id
+        } else if panelPage == .stash {
             selectNote(ids[nextIndex], range: extendingSelection)
         } else {
             keyboardFocusedTodoID = ids[nextIndex]

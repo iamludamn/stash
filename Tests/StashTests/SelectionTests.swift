@@ -82,6 +82,29 @@ struct SelectionTests {
         #expect(store.selectedNoteIDs == [last.id])
     }
 
+    @Test func keyboardCanBuildADiscontinuousSelection() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let first = try #require(store.appendNote(content: "First", sourceApp: nil))
+        let middle = try #require(store.appendNote(content: "Middle", sourceApp: nil))
+        let last = try #require(store.appendNote(content: "Last", sourceApp: nil))
+
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: true, addingToSelection: true))
+        #expect(store.selectedNoteIDs == [last.id])
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: false, addingToSelection: true))
+        #expect(store.selectedNoteIDs == [middle.id, last.id])
+        store.toggleFocusedNoteSelection()
+        #expect(store.keyboardFocusedNoteID == middle.id)
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: false, addingToSelection: true))
+        #expect(store.moveKeyboardFocus(up: true, fromComposer: false, addingToSelection: true))
+        #expect(store.selectedNoteIDs == [first.id, last.id])
+        store.toggleFocusedNoteSelection()
+        #expect(store.keyboardFocusedNoteID == first.id)
+        store.toggleFocusedNoteSelection()
+        #expect(store.selectedNoteIDs == [first.id, last.id])
+    }
+
     @Test func copyWritesTextAndImagesAsOneRichPayload() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

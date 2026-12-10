@@ -297,8 +297,16 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let shiftHeld = event.modifierFlags.contains(.shift)
+        let isVerticalArrow = event.keyCode == 126 || event.keyCode == 125
+        let addingToSelection = mods == .command && !shiftHeld && store.panelPage == .stash && isVerticalArrow
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
 
         if mods == .command && !shiftHeld {
+            if isReturn, store.panelPage == .stash, store.keyboardFocusedNoteID != nil,
+               !(panelController.panel.firstResponder is NSTextView) {
+                if !event.isARepeat { store.toggleFocusedNoteSelection() }
+                return true
+            }
             switch event.charactersIgnoringModifiers {
             case "c" where store.panelPage == .stash
                 && !(panelController.panel.firstResponder is NSTextView)
@@ -316,7 +324,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        guard mods.isEmpty else { return false }
+        guard mods.isEmpty || addingToSelection else { return false }
 
         if event.keyCode == 48 { // Tab
             if store.isPageHeaderFocused {
@@ -341,7 +349,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        if event.keyCode == 126 || event.keyCode == 125 {
+        if isVerticalArrow {
             let up = event.keyCode == 126
             if shiftHeld && (store.panelPage != .stash || store.keyboardFocusedNoteID == nil) {
                 return false
@@ -349,14 +357,20 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             let fromComposer = composer != nil && !store.hasAnyKeyboardFocus
             if fromComposer, let composer {
                 guard up && composer.isCaretOnFirstLine else { return false }
+                if addingToSelection && !composer.string.isEmpty { return false }
             }
-            if store.moveKeyboardFocus(up: up, fromComposer: fromComposer, extendingSelection: shiftHeld) {
+            if store.moveKeyboardFocus(
+                up: up,
+                fromComposer: fromComposer,
+                extendingSelection: shiftHeld,
+                addingToSelection: addingToSelection
+            ) {
                 panelController.panel.makeFirstResponder(panelController.panel)
             }
             return true
         }
 
-        if (event.keyCode == 36 || event.keyCode == 76) && !shiftHeld {
+        if isReturn && !shiftHeld {
             if store.isPageHeaderFocused {
                 return true
             }
