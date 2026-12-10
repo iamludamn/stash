@@ -331,14 +331,15 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        if store.isPageHeaderFocused && !shiftHeld && (event.keyCode == 123 || event.keyCode == 124) {
+        let composer = panelController.panel.firstResponder as? SubmittingTextView
+        if !shiftHeld && (event.keyCode == 123 || event.keyCode == 124) {
+            if let composer, !composer.string.isEmpty { return false }
             _ = changePanelPage(to: event.keyCode == 124 ? .shelf : .stash)
             return true
         }
 
         if !shiftHeld && (event.keyCode == 126 || event.keyCode == 125) {
             let up = event.keyCode == 126
-            let composer = panelController.panel.firstResponder as? SubmittingTextView
             let fromComposer = composer != nil && !store.hasAnyKeyboardFocus
             if fromComposer, let composer {
                 guard up ? composer.isCaretOnFirstLine : composer.string.isEmpty else { return false }
