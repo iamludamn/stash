@@ -295,7 +295,6 @@ struct ContentView: View {
 
     private func pageTab(_ title: String, page: StashStore.PanelPage) -> some View {
         let isSelected = store.panelPage == page
-        let hasKeyboardFocus = isSelected && store.isPageHeaderFocused
         return Button {
             onRequestPanelFocus()
             store.showPage(page)
@@ -305,13 +304,6 @@ struct ContentView: View {
                 .foregroundStyle(isSelected ? Color.primary : .secondary)
                 .frame(maxWidth: .infinity)
                 .frame(height: 28)
-                .background {
-                    if hasKeyboardFocus {
-                        RoundedRectangle(cornerRadius: 6)
-                            .fill(Color.accentColor.opacity(0.14))
-                            .padding(.horizontal, 4)
-                    }
-                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
