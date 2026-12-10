@@ -43,25 +43,6 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 self.panelController.panel.makeFirstResponder(self.panelController.panel)
                 self.panelController.focusForTyping()
             },
-            onPopSingleNote: { [weak self] noteID in
-                self?.popSingleAndInsertIntoActiveCursor(noteID: noteID)
-            },
-            onPopAndInsertNotes: { [weak self] fallbackID in
-                self?.popAndInsertIntoActiveCursor(fallbackID: fallbackID)
-            },
-            onInsertNotesKeepOpen: { [weak self] fallbackID, markDone in
-                self?.insertNotesKeepOpen(fallbackID: fallbackID, markDone: markDone)
-            },
-            onAnnotateNote: { [weak self] note in
-                self?.reannotateExistingNote(note)
-            },
-            onEditInNewWindow: { [weak self] note in
-                guard let self else { return }
-                self.bridge.snapshotExternalTargetIfExternal()
-                self.panelController.openEditWindow(note: note) { updated in
-                    self.store.updateNote(id: note.id, content: updated)
-                }
-            },
             onExecuteActionItem: { [weak self] actionID in
                 self?.executeActionPaletteItem(actionID)
             }
@@ -149,8 +130,9 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func executeActionPaletteItem(_ actionID: String) {
-        let activeNoteID: UUID? = store.keyboardFocusedNoteID
-            ?? (store.selectedNoteIDs.count == 1 ? store.selectedNoteIDs.first : nil)
+        let notes = store.panelPage == .stash ? store.selectedNotesInOrder() : []
+        let activeNoteID = notes.count == 1 ? notes.first?.id : nil
+        let selectedIDs = Set(notes.map(\.id))
         let activeTodoID = store.keyboardFocusedTodoID
 
         withAnimation(.easeOut(duration: 0.12)) {
@@ -159,18 +141,16 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
         switch actionID {
         case "note.popInsert":
-            if let noteID = activeNoteID {
-                store.keyboardFocusedNoteID = nil
-                popSingleAndInsertIntoActiveCursor(noteID: noteID)
-            }
+            guard let payload = store.payloadForInsert() else { return }
+            executePopAndPaste(payload: payload)
+        case "note.insertKeepOpen":
+            insertNotesKeepOpen()
         case "note.copy":
-            if let noteID = activeNoteID {
-                store.copyNotes(asList: false, fallbackID: noteID)
-            }
+            store.copyNotes(asList: false)
+        case "note.copyList":
+            store.copyNotes(asList: true)
         case "note.copyImage":
-            if let noteID = activeNoteID, let note = store.note(for: noteID), let data = store.imageData(for: note) {
-                store.copyImageData(data)
-            }
+            store.copySelectedImages()
         case "note.annotate":
             if let noteID = activeNoteID, let note = store.note(for: noteID) {
                 reannotateExistingNote(note)
@@ -187,17 +167,15 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         case "note.moveToTodo":
-            if let noteID = activeNoteID {
-                _ = store.moveNoteToTodo(noteID)
-            }
+            store.moveNotesToShelf(selectedIDs)
         case "note.toggleDone":
-            if let noteID = activeNoteID {
-                store.toggleSingleDone(noteID)
-            }
+            store.toggleDone(ids: selectedIDs)
+        case "note.expand":
+            if let activeNoteID { store.toggleExpand(activeNoteID) }
+        case "note.merge":
+            store.mergeNotes()
         case "note.delete":
-            if let noteID = activeNoteID {
-                _ = store.deleteNotes([noteID])
-            }
+            store.deleteNotes(selectedIDs)
         case "todo.toggleDone":
             if let todoID = activeTodoID {
                 store.toggleTodoDone(todoID)
@@ -367,7 +345,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        // Return / Numpad Enter (36 / 76): execute primary action for whatever is highlighted
+        // Shelf keeps its existing Return action. Stash actions use the menu.
         if (event.keyCode == 36 || event.keyCode == 76) && !shiftHeld {
             if store.isPageHeaderFocused {
                 return true
@@ -376,9 +354,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 store.toggleTodoDone(todoID)
                 return true
             }
-            if let focusedID = store.keyboardFocusedNoteID {
-                store.keyboardFocusedNoteID = nil
-                popSingleAndInsertIntoActiveCursor(noteID: focusedID)
+            if store.panelPage == .stash && !store.selectedNotesInOrder().isEmpty {
                 return true
             }
             return false
@@ -543,16 +519,6 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Pop, Paste into Original Cursor, Remove Item Only On Success
 
-    private func popSingleAndInsertIntoActiveCursor(noteID: UUID) {
-        guard let payload = store.payloadForSingleNote(noteID) else { return }
-        executePopAndPaste(payload: payload)
-    }
-
-    private func popAndInsertIntoActiveCursor(fallbackID: UUID?) {
-        guard let payload = store.payloadForInsert(fallbackID: fallbackID) else { return }
-        executePopAndPaste(payload: payload)
-    }
-
     private func executePopAndPaste(payload: (text: String, imageData: Data?, ids: Set<UUID>)) {
         let stashStoleFocus = NSApp.isActive
         panelController.hide()
@@ -576,8 +542,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func insertNotesKeepOpen(fallbackID: UUID?, markDone: Bool) {
-        guard let payload = store.payloadForInsert(fallbackID: fallbackID) else { return }
+    private func insertNotesKeepOpen() {
+        guard let payload = store.payloadForInsert() else { return }
         let stashStoleFocus = NSApp.isActive
 
         bridge.pasteIntoActiveCursor(
@@ -588,7 +554,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             switch outcome {
             case .inserted(let targetName):
-                if markDone { self.store.toggleDone(ids: payload.ids) }
+                self.store.toggleDone(ids: payload.ids)
                 self.panelController.showCapturedHUD(text: "Inserted → \(targetName)")
             case .copiedWithoutInput:
                 self.store.flashStatus("No focused input — copied & kept")

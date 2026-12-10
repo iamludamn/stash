@@ -7,7 +7,6 @@ struct StashActionItem: Identifiable, Equatable {
     let title: String
     let systemImage: String
     var isDestructive: Bool = false
-    var shortcutHint: String? = nil
 }
 
 @MainActor
@@ -16,6 +15,7 @@ final class StashStore {
     var document: StashDocument
     var selectedNoteIDs: Set<UUID> = []
     var lastSelectedNoteID: UUID?
+    var completingNotes: [UUID: Date] = [:]
     var keyboardFocusedNoteID: UUID?
     var keyboardFocusedTodoID: UUID?
     var isPageHeaderFocused: Bool = false
@@ -226,40 +226,30 @@ final class StashStore {
         return true
     }
 
-    /// Moves a short-term text note up into the longer-term Todo layer.
-    /// If the note has a screenshot, copies its caption to Todo without deleting the screenshot.
+    /// Screenshot captions can be copied to Shelf while keeping their attachments in Stash.
     @discardableResult
-    func moveNoteToTodo(_ noteID: UUID) -> Bool {
-        guard let note = note(for: noteID) else { return false }
-        let title = note.content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else {
-            flashStatus("Image-only note cannot move to Shelf")
-            return false
-        }
+    func moveNotesToShelf(_ ids: Set<UUID>) -> Bool {
+        let notes = document.notes.filter { ids.contains($0.id) }
+        guard !notes.isEmpty else { return false }
+        let titles = notes.map { $0.content.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard titles.allSatisfy({ !$0.isEmpty }) else { return false }
 
         let snapshot = document
-        let newTodo = StashTodo(title: title, isDone: note.isDone)
-        document.todos.append(newTodo)
-
-        if note.imagePath == nil {
-            document.notes.removeAll { $0.id == noteID }
-        }
-
-        let action = note.imagePath == nil ? "Moved to Shelf" : "Copied caption to Shelf"
+        let movedIDs = Set(notes.filter { $0.imagePath == nil }.map(\.id))
+        document.todos.append(contentsOf: zip(notes, titles).map { StashTodo(title: $1, isDone: $0.isDone) })
+        document.notes.removeAll { movedIDs.contains($0.id) }
+        let action = movedIDs.isEmpty ? "Copied caption to Shelf" : "Moved to Shelf"
         guard saveUndoableChange(from: snapshot, action: action) else {
             flashStatus("Failed to move to Shelf")
             return false
         }
 
-        if note.imagePath == nil {
-            selectedNoteIDs.remove(noteID)
-            expandedNoteIDs.remove(noteID)
-            if keyboardFocusedNoteID == noteID { keyboardFocusedNoteID = nil }
-        }
+        selectedNoteIDs.subtract(movedIDs)
+        expandedNoteIDs.subtract(movedIDs)
+        if let id = keyboardFocusedNoteID, movedIDs.contains(id) { keyboardFocusedNoteID = nil }
         return true
     }
 
-    /// Promotes a longer-term Todo down into the active short-term Stash queue.
     @discardableResult
     func moveTodoToStash(_ todoID: UUID) -> Bool {
         guard let todo = document.todos.first(where: { $0.id == todoID }) else { return false }
@@ -389,6 +379,10 @@ final class StashStore {
     // MARK: - Selection
 
     func selectNote(_ id: UUID, additive: Bool = false, range: Bool = false) {
+        guard orderedVisibleNoteIDs.contains(id) else { return }
+        isPageHeaderFocused = false
+        keyboardFocusedTodoID = nil
+        keyboardFocusedNoteID = id
         if range, let anchor = lastSelectedNoteID {
             let all = orderedVisibleNoteIDs
             if let i1 = all.firstIndex(of: anchor), let i2 = all.firstIndex(of: id) {
@@ -402,6 +396,7 @@ final class StashStore {
         if additive {
             if selectedNoteIDs.contains(id) {
                 selectedNoteIDs.remove(id)
+                keyboardFocusedNoteID = orderedVisibleNoteIDs.first(where: selectedNoteIDs.contains)
             } else {
                 selectedNoteIDs.insert(id)
             }
@@ -447,6 +442,10 @@ final class StashStore {
         keyboardFocusedNoteID = nil
         keyboardFocusedTodoID = nil
         isPageHeaderFocused = nextIndex < 0 || (fromComposer && ids.isEmpty)
+        if !ids.indices.contains(nextIndex) || isPageHeaderFocused {
+            selectedNoteIDs.removeAll()
+            lastSelectedNoteID = nil
+        }
         if isPageHeaderFocused { return true }
 
         guard ids.indices.contains(nextIndex) else {
@@ -454,7 +453,7 @@ final class StashStore {
             return false
         }
         if panelPage == .stash {
-            keyboardFocusedNoteID = ids[nextIndex]
+            selectNote(ids[nextIndex])
         } else {
             keyboardFocusedTodoID = ids[nextIndex]
         }
@@ -464,28 +463,49 @@ final class StashStore {
     // MARK: - Contextual Cmd+K Action Palette
 
     func currentActionPaletteItems(targetAppName: String) -> [StashActionItem] {
-        // 1. Focused Stash note (or single selected note)
-        let activeNoteID: UUID? = keyboardFocusedNoteID
-            ?? (selectedNoteIDs.count == 1 ? selectedNoteIDs.first : nil)
-        if let noteID = activeNoteID, let note = note(for: noteID) {
-            var items: [StashActionItem] = [
-                StashActionItem(id: "note.popInsert", title: "Pop & Insert into \(targetAppName)", systemImage: "arrow.up.left.square", shortcutHint: "↵"),
-                StashActionItem(id: "note.copy", title: "Copy", systemImage: "doc.on.doc")
-            ]
-            if note.imagePath != nil {
-                items.append(StashActionItem(id: "note.copyImage", title: "Copy Image", systemImage: "photo"))
-                items.append(StashActionItem(id: "note.annotate", title: "Annotate…", systemImage: "pencil.tip.crop.circle"))
+        let notes = panelPage == .stash ? selectedNotesInOrder() : []
+        if !notes.isEmpty {
+            var items: [StashActionItem] = []
+            let imageCount = notes.count(where: { $0.imagePath != nil })
+            let hasText = notes.contains { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if hasText {
+                items.append(StashActionItem(id: "note.copy", title: imageCount > 0 ? "Copy Text" : "Copy", systemImage: "doc.on.doc"))
+                if notes.count > 1 {
+                    items.append(StashActionItem(id: "note.copyList", title: "Copy as List", systemImage: "list.number"))
+                }
             }
-            items.append(StashActionItem(id: "note.edit", title: "Edit", systemImage: "pencil"))
-            items.append(StashActionItem(id: "note.editWindow", title: "Edit in New Window", systemImage: "macwindow"))
-            if !note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                items.append(StashActionItem(id: "note.moveToTodo", title: "Move to Shelf", systemImage: "tray.full"))
+            if imageCount > 0 {
+                items.append(StashActionItem(id: "note.copyImage", title: imageCount == 1 ? "Copy Image" : "Copy Images", systemImage: "photo"))
+            }
+            if imageCount <= 1, hasText || imageCount == 1 {
+                items.append(StashActionItem(id: "note.popInsert", title: "Insert into \(targetAppName)", systemImage: "arrow.up.left.square"))
+                items.append(StashActionItem(id: "note.insertKeepOpen", title: "Insert & Keep Open", systemImage: "arrow.up.left.square"))
             }
             items.append(StashActionItem(
                 id: "note.toggleDone",
-                title: note.isDone ? "Mark as Undone" : "Mark as Done",
+                title: notes.allSatisfy(\.isDone) ? "Mark as Undone" : "Mark as Done",
                 systemImage: "checkmark.circle"
             ))
+            if notes.allSatisfy({ !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+               imageCount == 0 || notes.count == 1 {
+                items.append(StashActionItem(
+                    id: "note.moveToTodo",
+                    title: imageCount == 0 ? "Move to Shelf" : "Copy Caption to Shelf",
+                    systemImage: "tray.full"
+                ))
+            }
+            if notes.count == 1, let note = notes.first {
+                items.append(StashActionItem(id: "note.edit", title: "Edit", systemImage: "pencil"))
+                items.append(StashActionItem(id: "note.editWindow", title: "Edit in New Window", systemImage: "macwindow"))
+                if note.imagePath != nil {
+                    items.append(StashActionItem(id: "note.annotate", title: "Annotate…", systemImage: "pencil.tip.crop.circle"))
+                }
+                if note.imagePath != nil || note.content.count >= 85 || note.content.contains("\n") {
+                    items.append(StashActionItem(id: "note.expand", title: expandedNoteIDs.contains(note.id) ? "Collapse" : "Expand", systemImage: "arrow.up.left.and.arrow.down.right"))
+                }
+            } else if imageCount <= 1 {
+                items.append(StashActionItem(id: "note.merge", title: "Merge Notes", systemImage: "arrow.triangle.merge"))
+            }
             items.append(StashActionItem(id: "note.delete", title: "Delete", systemImage: "trash", isDestructive: true))
             return items
         }
@@ -497,8 +517,7 @@ final class StashStore {
                 StashActionItem(
                     id: "todo.toggleDone",
                     title: todo.isDone ? "Mark as Undone" : "Mark as Done",
-                    systemImage: "checkmark.circle",
-                    shortcutHint: "↵"
+                    systemImage: "checkmark.circle"
                 ),
                 StashActionItem(id: "todo.moveToStash", title: "Move to Stash", systemImage: "tray.and.arrow.down"),
                 StashActionItem(id: "todo.copy", title: "Copy", systemImage: "doc.on.doc"),
@@ -512,8 +531,7 @@ final class StashStore {
             StashActionItem(
                 id: "panel.toggleTodo",
                 title: panelPage == .shelf ? "Back to Stash" : "Open Shelf",
-                systemImage: "tray.full",
-                shortcutHint: "↵"
+                systemImage: "tray.full"
             ),
             StashActionItem(id: "panel.newTodo", title: "Add to Shelf", systemImage: "plus.circle")
         ]
@@ -526,8 +544,9 @@ final class StashStore {
     }
 
     var actionPaletteHeaderTitle: String {
-        if keyboardFocusedNoteID != nil || selectedNoteIDs.count == 1 {
-            return "Stash Actions"
+        if panelPage == .stash {
+            let count = selectedNotesInOrder().count
+            if count > 0 { return count == 1 ? "Selected Item" : "\(count) Selected" }
         }
         if keyboardFocusedTodoID != nil {
             return "Shelf Actions"
@@ -555,34 +574,12 @@ final class StashStore {
         document.notes.first(where: { $0.id == id })
     }
 
-    func selectedNotesInOrder(fallbackID: UUID? = nil) -> [StashNote] {
-        let visibleIDs = Set(visibleNotes.map(\.id))
-        let visibleSelection = selectedNoteIDs.intersection(visibleIDs)
-
-        let targetIDs: Set<UUID>
-        if !visibleSelection.isEmpty {
-            if let fallbackID, !visibleSelection.contains(fallbackID) {
-                targetIDs = [fallbackID]
-            } else {
-                targetIDs = visibleSelection
-            }
-        } else if let fallbackID {
-            targetIDs = [fallbackID]
-        } else {
-            return []
-        }
-
-        return document.notes.filter { targetIDs.contains($0.id) }
+    func selectedNotesInOrder() -> [StashNote] {
+        visibleNotes.filter { selectedNoteIDs.contains($0.id) }
     }
 
-    func payloadForSingleNote(_ id: UUID) -> (text: String, imageData: Data?, ids: Set<UUID>)? {
-        guard let note = note(for: id) else { return nil }
-        let imgData = imageData(for: note)
-        return (note.content, imgData, [note.id])
-    }
-
-    func payloadForInsert(fallbackID: UUID? = nil) -> (text: String, imageData: Data?, ids: Set<UUID>)? {
-        let notes = selectedNotesInOrder(fallbackID: fallbackID)
+    func payloadForInsert() -> (text: String, imageData: Data?, ids: Set<UUID>)? {
+        let notes = selectedNotesInOrder()
         guard !notes.isEmpty else { return nil }
         let imageNotes = notes.filter { $0.imagePath != nil }
         if imageNotes.count > 1 {
@@ -594,38 +591,45 @@ final class StashStore {
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .joined(separator: "\n\n")
         let imgData = imageNotes.first.flatMap { imageData(for: $0) }
+        guard imageNotes.isEmpty || imgData != nil else {
+            flashStatus("Screenshot unavailable — cards kept")
+            return nil
+        }
         return (text, imgData, Set(notes.map(\.id)))
     }
 
-    func copyNotes(asList: Bool, fallbackID: UUID? = nil) {
-        let notes = selectedNotesInOrder(fallbackID: fallbackID)
-        guard !notes.isEmpty else { return }
+    func copyNotes(asList: Bool) {
+        let text = selectedNotesInOrder().map(\.content)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !text.isEmpty else { return }
 
-        if notes.count == 1, let imgData = imageData(for: notes[0]), notes[0].content.isEmpty {
-            copyImageData(imgData)
+        let output = asList
+            ? text.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+            : text.joined(separator: "\n\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(output, forType: .string)
+        flashStatus(asList ? "Copied \(text.count) as list" : "Copied")
+    }
+
+    func copySelectedImages() {
+        let images = selectedNotesInOrder().filter { $0.imagePath != nil }
+        let data = images.compactMap(imageData(for:))
+        guard !images.isEmpty, data.count == images.count else {
+            flashStatus("Screenshot unavailable — cards kept")
             return
         }
-
-        let output: String
-        if asList {
-            output = notes.enumerated().map { idx, note in
-                "\(idx + 1). \(note.content)"
-            }.joined(separator: "\n")
-        } else {
-            output = notes.map(\.content).joined(separator: "\n\n")
+        if let first = data.first, data.count == 1 {
+            copyImageData(first)
+            return
         }
-
+        let items = data.map { png in
+            let item = NSPasteboardItem()
+            item.setData(png, forType: .png)
+            return item
+        }
         NSPasteboard.general.clearContents()
-        if notes.count == 1, let imgData = imageData(for: notes[0]) {
-            NSPasteboard.general.setData(imgData, forType: .png)
-            if let nsImg = NSImage(data: imgData), let tiff = nsImg.tiffRepresentation {
-                NSPasteboard.general.setData(tiff, forType: .tiff)
-            }
-        }
-        if !output.isEmpty {
-            NSPasteboard.general.setString(output, forType: .string)
-        }
-        flashStatus(asList ? "Copied \(notes.count) as list" : "Copied")
+        NSPasteboard.general.writeObjects(items)
+        flashStatus("Copied \(items.count) images")
     }
 
     func toggleDone(ids: Set<UUID>) {
@@ -646,12 +650,12 @@ final class StashStore {
         }
 
         if newValue && !showCompleted {
+            for note in document.notes where ids.contains(note.id) {
+                completingNotes[note.id] = note.updatedAt
+            }
             selectedNoteIDs.subtract(ids)
+            if let id = keyboardFocusedNoteID, ids.contains(id) { keyboardFocusedNoteID = nil }
         }
-    }
-
-    func toggleSingleDone(_ id: UUID) {
-        toggleDone(ids: [id])
     }
 
     func updateNote(id: UUID, content: String) {
@@ -671,8 +675,8 @@ final class StashStore {
         }
     }
 
-    func mergeNotes(fallbackID: UUID? = nil) {
-        let notes = selectedNotesInOrder(fallbackID: fallbackID)
+    func mergeNotes() {
+        let notes = selectedNotesInOrder()
         guard notes.count >= 2 else { return }
 
         let imagePaths = notes.compactMap(\.imagePath)

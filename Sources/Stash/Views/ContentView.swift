@@ -12,16 +12,11 @@ struct ContentView: View {
     var captureShortcutLabel: () -> String
     var onRequestTypingFocus: () -> Void
     var onRequestPanelFocus: () -> Void
-    var onPopSingleNote: (UUID) -> Void
-    var onPopAndInsertNotes: (UUID?) -> Void
-    var onInsertNotesKeepOpen: (UUID?, Bool) -> Void
-    var onAnnotateNote: (StashNote) -> Void
-    var onEditInNewWindow: (StashNote) -> Void
     var onExecuteActionItem: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var completingNotes: [UUID: CompletionAnimation] = [:]
+    @State private var fadingNotes: Set<UUID> = []
     @State private var isComposerFocused: Bool = false
     @State private var composerHeight: CGFloat = 20
     @State private var isTodoComposerFocused: Bool = false
@@ -29,21 +24,13 @@ struct ContentView: View {
     @State private var inlineEditDraft: String = ""
     @State private var todoEditDraft: String = ""
 
-    private struct CompletionAnimation {
-        let id = UUID()
-        let updatedAt: Date
-        var isFading: Bool
-    }
-
-    private func completionAnimation(for note: StashNote) -> CompletionAnimation? {
-        guard note.isDone, let animation = completingNotes[note.id],
-              animation.updatedAt == note.updatedAt else { return nil }
-        return animation
+    private func isCompleting(_ note: StashNote) -> Bool {
+        note.isDone && store.completingNotes[note.id] == note.updatedAt
     }
 
     private var displayedNotes: [StashNote] {
         store.document.notes.filter {
-            store.showCompleted || !$0.isDone || completionAnimation(for: $0) != nil
+            store.showCompleted || !$0.isDone || isCompleting($0)
         }
     }
 
@@ -76,6 +63,11 @@ struct ContentView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .bottom)))
             }
         }
+        .onChange(of: store.completingNotes) { before, after in
+            for (id, date) in after where before[id] != date {
+                animateCompletion(id, updatedAt: date)
+            }
+        }
         .onChange(of: store.editingNoteID) { _, newID in
             if let id = newID, let note = store.note(for: id) {
                 inlineEditDraft = note.content
@@ -106,8 +98,8 @@ struct ContentView: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(displayedNotes) { note in
-                            let completion = completionAnimation(for: note)
-                            let isFading = completion?.isFading == true
+                            let completion = isCompleting(note)
+                            let isFading = completion && (reduceMotion || fadingNotes.contains(note.id))
                             CompletingRowLayout(progress: isFading && !reduceMotion ? 1 : 0) {
                                 NoteCardView(
                                     note: note,
@@ -115,48 +107,11 @@ struct ContentView: View {
                                     isSelected: store.selectedNoteIDs.contains(note.id) || store.keyboardFocusedNoteID == note.id,
                                     isExpanded: store.expandedNoteIDs.contains(note.id),
                                     isEditing: store.editingNoteID == note.id,
-                                    isCompleting: completion != nil,
-                                    selectedCount: visibleSelectionCount(for: note.id),
-                                    targetAppName: targetAppNameProvider(),
+                                    isCompleting: completion,
                                     editDraft: $inlineEditDraft,
                                     onSelect: { flags in
-                                        let additive = flags.contains(.command)
-                                        let range = flags.contains(.shift)
-                                        if !additive && !range {
-                                            onPopSingleNote(note.id)
-                                        } else {
-                                            store.selectNote(note.id, additive: additive, range: range)
-                                        }
-                                    },
-                                    onInsert: {
-                                        onPopAndInsertNotes(note.id)
-                                    },
-                                    onInsertAndMarkDone: {
-                                        onInsertNotesKeepOpen(note.id, true)
-                                    },
-                                    onToggleDone: {
-                                        toggleCompletion(of: note)
-                                    },
-                                    onCopy: {
-                                        store.copyNotes(asList: false, fallbackID: note.id)
-                                    },
-                                    onCopyAsList: {
-                                        store.copyNotes(asList: true, fallbackID: note.id)
-                                    },
-                                    onCopyImage: {
-                                        if let data = store.imageData(for: note) {
-                                            store.copyImageData(data)
-                                        }
-                                    },
-                                    onAnnotate: {
-                                        onAnnotateNote(note)
-                                    },
-                                    onToggleExpand: {
-                                        store.toggleExpand(note.id)
-                                    },
-                                    onStartEdit: {
-                                        inlineEditDraft = note.content
-                                        store.editingNoteID = note.id
+                                        onRequestPanelFocus()
+                                        store.selectNote(note.id, additive: flags.contains(.command), range: flags.contains(.shift))
                                     },
                                     onCommitEdit: {
                                         store.updateNote(id: note.id, content: inlineEditDraft)
@@ -164,18 +119,6 @@ struct ContentView: View {
                                     },
                                     onCancelEdit: {
                                         store.editingNoteID = nil
-                                    },
-                                    onEditInNewWindow: {
-                                        onEditInNewWindow(note)
-                                    },
-                                    onMerge: {
-                                        store.mergeNotes(fallbackID: note.id)
-                                    },
-                                    onMoveToTodo: {
-                                        _ = store.moveNoteToTodo(note.id)
-                                    },
-                                    onDelete: {
-                                        if store.deleteNotes(targetIDs(for: note.id)) { onRequestPanelFocus() }
                                     }
                                 )
                                 .padding(.bottom, QueueLayout.rowSpacing)
@@ -184,8 +127,8 @@ struct ContentView: View {
                             }
                             .clipped()
                             .animation(.easeInOut(duration: 0.12).delay(0.18), value: isFading && !reduceMotion)
-                            .allowsHitTesting(completion == nil)
-                            .accessibilityHidden(completion != nil)
+                            .allowsHitTesting(!completion)
+                            .accessibilityHidden(completion)
                             .transition(.identity)
                             .id(note.id)
                         }
@@ -194,6 +137,10 @@ struct ContentView: View {
                                 .padding(.bottom, QueueLayout.rowSpacing)
                                 .transition(.opacity)
                         }
+                        Color.clear
+                            .frame(height: 8)
+                            .contentShape(Rectangle())
+                            .onTapGesture { store.clearSelection() }
                     }
                     .padding(.horizontal, QueueLayout.horizontalInset)
                     .padding(.top, 6)
@@ -209,17 +156,11 @@ struct ContentView: View {
                 .onChange(of: store.keyboardFocusedNoteID) { _, newID in
                     if let id = newID {
                         withAnimation(.easeOut(duration: 0.14)) {
-                            proxy.scrollTo(id, anchor: .center)
+                            proxy.scrollTo(id)
                         }
                     }
                 }
             }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                store.clearSelection()
-                store.editingNoteID = nil
-            }
-
             statusMessage
             composerCard(
                 text: $store.composerText,
@@ -382,93 +323,71 @@ struct ContentView: View {
         let items = store.currentActionPaletteItems(targetAppName: targetAppNameProvider())
         let activeIdx = min(max(store.actionPaletteIndex, 0), max(items.count - 1, 0))
 
-        return ZStack(alignment: .bottom) {
-            Color.black.opacity(colorScheme == .dark ? 0.28 : 0.12)
+        return ZStack(alignment: .bottomTrailing) {
+            Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture {
                     withAnimation(.easeOut(duration: 0.12)) {
                         store.closeActionPalette()
                     }
                 }
+                .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Text(store.actionPaletteHeaderTitle)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("⌘K · Esc")
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(.tertiary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 9)
-                .padding(.bottom, 6)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(store.actionPaletteHeaderTitle)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 3)
 
-                Divider()
-                    .opacity(0.35)
-
-                VStack(spacing: 2) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                        let isHighlighted = idx == activeIdx
-                        Button {
-                            onExecuteActionItem(item.id)
-                        } label: {
-                            HStack(spacing: 9) {
-                                Image(systemName: item.systemImage)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(
-                                        item.isDestructive
-                                            ? Color.red
-                                            : (isHighlighted ? Color.accentColor : Color.secondary)
-                                    )
-                                    .frame(width: 16)
-
-                                Text(item.title)
-                                    .font(.system(size: 12.5, weight: isHighlighted ? .medium : .regular))
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                let isHighlighted = index == activeIdx
+                                Button {
+                                    onExecuteActionItem(item.id)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: item.systemImage)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .frame(width: 16)
+                                        Text(item.title)
+                                            .font(.system(size: 12))
+                                            .lineLimit(1)
+                                            .help(item.title)
+                                        Spacer(minLength: 0)
+                                    }
                                     .foregroundStyle(item.isDestructive ? Color.red : Color.primary)
-                                    .lineLimit(1)
-
-                                Spacer()
-
-                                if let hint = item.shortcutHint {
-                                    Text(hint)
-                                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                                        .foregroundStyle(.tertiary)
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 26)
+                                    .background {
+                                        if isHighlighted {
+                                            RoundedRectangle(cornerRadius: 5)
+                                                .fill(Color.accentColor.opacity(0.16))
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .id(index)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(
-                                        isHighlighted
-                                            ? Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.14)
-                                            : Color.clear
-                                    )
-                            )
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                     }
+                    .frame(height: min(234, CGFloat(items.count) * 26))
+                    .onChange(of: activeIdx) { _, index in proxy.scrollTo(index) }
                 }
-                .padding(6)
             }
-            .background(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .fill(
-                        colorScheme == .dark
-                            ? Color(nsColor: .windowBackgroundColor).opacity(0.95)
-                            : Color.white.opacity(0.96)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .stroke(Color.primary.opacity(0.12), lineWidth: 0.75)
-            )
-            .shadow(color: Color.black.opacity(0.22), radius: 18, y: 6)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 12)
+            .padding(6)
+            .frame(width: 212, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
+            .overlay {
+                RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.13), lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: Color.black.opacity(0.22), radius: 12, y: 5)
+            .padding(.trailing, 12)
+            .padding(.bottom, max(composerHeight, todoComposerHeight) + 34)
         }
     }
 
@@ -550,46 +469,24 @@ struct ContentView: View {
         .padding(.vertical, 36)
     }
 
-    private func toggleCompletion(of note: StashNote) {
-        store.toggleSingleDone(note.id)
-        guard let completedNote = store.note(for: note.id), completedNote.isDone != note.isDone else { return }
-        onRequestPanelFocus()
-        guard completedNote.isDone, !store.showCompleted else { return }
-
+    private func animateCompletion(_ id: UUID, updatedAt: Date) {
+        fadingNotes.remove(id)
         let useReducedMotion = reduceMotion
-        let animation = CompletionAnimation(updatedAt: completedNote.updatedAt, isFading: useReducedMotion)
-        completingNotes[note.id] = animation
         Task { @MainActor in
             if !useReducedMotion {
                 try await Task.sleep(for: .milliseconds(350))
-                guard completingNotes[note.id]?.id == animation.id else { return }
-                completingNotes[note.id]?.isFading = true
+                guard store.completingNotes[id] == updatedAt else { return }
+                fadingNotes.insert(id)
             }
             try await Task.sleep(for: .milliseconds(useReducedMotion ? 120 : 300))
-            guard completingNotes[note.id]?.id == animation.id else { return }
+            guard store.completingNotes[id] == updatedAt else { return }
             withAnimation(.easeOut(duration: 0.15)) {
-                completingNotes[note.id] = nil
+                store.completingNotes[id] = nil
+                _ = fadingNotes.remove(id)
             }
         }
     }
 
-    private func visibleSelectionCount(for noteID: UUID) -> Int {
-        let visibleIDs = Set(store.visibleNotes.map(\.id))
-        let visibleSelection = store.selectedNoteIDs.intersection(visibleIDs)
-        if visibleSelection.contains(noteID) {
-            return visibleSelection.count
-        }
-        return 1
-    }
-
-    private func targetIDs(for noteID: UUID) -> Set<UUID> {
-        let visibleIDs = Set(store.visibleNotes.map(\.id))
-        let visibleSelection = store.selectedNoteIDs.intersection(visibleIDs)
-        if visibleSelection.contains(noteID) && visibleSelection.count > 1 {
-            return visibleSelection
-        }
-        return [noteID]
-    }
 }
 
 // MARK: - Elevated Rounded Note Card
@@ -658,26 +555,10 @@ private struct NoteCardView: View {
     let isExpanded: Bool
     let isEditing: Bool
     let isCompleting: Bool
-    let selectedCount: Int
-    let targetAppName: String
     @Binding var editDraft: String
-
     let onSelect: (NSEvent.ModifierFlags) -> Void
-    let onInsert: () -> Void
-    let onInsertAndMarkDone: () -> Void
-    let onToggleDone: () -> Void
-    let onCopy: () -> Void
-    let onCopyAsList: () -> Void
-    let onCopyImage: () -> Void
-    let onAnnotate: () -> Void
-    let onToggleExpand: () -> Void
-    let onStartEdit: () -> Void
     let onCommitEdit: () -> Void
     let onCancelEdit: () -> Void
-    let onEditInNewWindow: () -> Void
-    let onMerge: () -> Void
-    let onMoveToTodo: () -> Void
-    let onDelete: () -> Void
 
     @FocusState private var inlineFocused: Bool
 
@@ -685,8 +566,6 @@ private struct NoteCardView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            CompletionButton(isDone: note.isDone, size: 16, action: onToggleDone)
-
             if isEditing {
                 TextField("", text: $editDraft, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -732,56 +611,24 @@ private struct NoteCardView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .padding(.trailing, 16)
         .modifier(QueueCardSurface(isFocused: isSelected, isDone: showsCompletedStyle))
+        .overlay(alignment: .topTrailing) {
+            if isSelected || isCompleting {
+                Image(systemName: isCompleting ? "checkmark.circle.fill" : "checkmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(12)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .onTapGesture(count: 2) {
-            onStartEdit()
+        .onTapGesture {
+            guard !isEditing else { return }
+            onSelect(NSApp.currentEvent?.modifierFlags ?? [])
         }
-        .onTapGesture(count: 1) {
-            let flags = NSApp.currentEvent?.modifierFlags ?? []
-            onSelect(flags)
-        }
-        .contextMenu {
-            Button("Pop & Insert into \(targetAppName)") { onInsert() }
-            Button("Insert & Keep Open") { onInsertAndMarkDone() }
-
-            Divider()
-
-            Button("Copy") { onCopy() }
-            Button("Copy as List") { onCopyAsList() }
-
-            if imageURL != nil {
-                Button("Copy Image") { onCopyImage() }
-                Button("Annotate…") { onAnnotate() }
-            }
-
-            Divider()
-
-            Button(note.isDone ? "Mark as Undone" : "Mark as Done") {
-                onToggleDone()
-            }
-
-            Button(isExpanded ? "Collapse" : "Expand") {
-                onToggleExpand()
-            }
-            .disabled(imageURL == nil && note.content.count < 85 && !note.content.contains("\n"))
-
-            Divider()
-
-            Button("Edit") { onStartEdit() }
-            Button("Edit in New Window") { onEditInNewWindow() }
-
-            Button("Merge Notes") { onMerge() }
-                .disabled(selectedCount < 2)
-
-            Button("Move to Shelf") { onMoveToTodo() }
-
-            Divider()
-
-            Button("Delete", role: .destructive) {
-                onDelete()
-            }
-        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
