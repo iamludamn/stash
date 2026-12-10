@@ -437,7 +437,7 @@ final class StashStore {
         keyboardFocusedNoteID != nil || keyboardFocusedTodoID != nil || isPageHeaderFocused
     }
 
-    /// Up enters the list from the composer. Within the list, navigation stops at either end.
+    /// Up enters the list from the composer. Plain Down ends at the composer.
     /// Returns true when the panel, rather than the composer, should receive key events.
     func moveKeyboardFocus(
         up: Bool,
@@ -457,9 +457,12 @@ final class StashStore {
             nextIndex = 0
         } else if let focusedID, let index = ids.firstIndex(of: focusedID) {
             nextIndex = index + (up ? -1 : 1)
-            if !ids.indices.contains(nextIndex) { return true }
+            if nextIndex < 0 || (nextIndex == ids.count && (extendingSelection || addingToSelection)) {
+                return true
+            }
         } else {
-            nextIndex = up ? ids.count - 1 : 0
+            guard up else { return false }
+            nextIndex = ids.count - 1
         }
 
         keyboardFocusedNoteID = nil
