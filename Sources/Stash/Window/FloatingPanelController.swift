@@ -36,7 +36,8 @@ final class StashFloatingPanel: NSPanel {
         self.isMovableByWindowBackground = true
         self.backgroundColor = .clear
         self.isOpaque = false
-        self.hasShadow = true
+        // ContentView draws the rounded edge. A window shadow adds a second rim.
+        self.hasShadow = false
         self.minSize = Self.minimumSize
         self.maxSize = Self.maximumSize
         self.hidesOnDeactivate = false

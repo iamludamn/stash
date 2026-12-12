@@ -20,6 +20,8 @@ struct ContentView: View {
     var onExecuteActionItem: (String) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.pixelLength) private var pixelLength
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var pageIndicator
     @State private var fadingNotes: Set<UUID> = []
@@ -41,6 +43,7 @@ struct ContentView: View {
     }
 
     var body: some View {
+        let panelShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         ZStack {
             EatyInk.panelBackground(colorScheme)
 
@@ -76,7 +79,7 @@ struct ContentView: View {
                     if let id = store.previewNoteID, let note = store.note(for: id) {
                         CardPreview(note: note, imageURL: store.imageURL(for: note),
                                     order: store.orderedVisibleNoteIDs, onClose: store.closePreview)
-                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .clipShape(panelShape)
                             .transition(.preview(from: bounds[id].map { proxy[$0] }, in: proxy.size, reduced: reduceMotion))
                     }
                 }
@@ -115,12 +118,13 @@ struct ContentView: View {
                 todoEditDraft = todo.title
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(EatyInk.ink.opacity(0.35), lineWidth: 0.85)
+        .overlay {
+            // Clip the centered stroke with the panel so one pixel stays inside the same curve.
+            panelShape
+                .stroke(EatyInk.ink.opacity(contrast == .increased ? 0.85 : 0.46), lineWidth: 2 * pixelLength)
                 .allowsHitTesting(false)
-        )
+        }
+        .clipShape(panelShape)
         .tint(EatyInk.ink)
     }
 
