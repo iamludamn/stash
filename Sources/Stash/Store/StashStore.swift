@@ -12,6 +12,11 @@ struct StashActionItem: Identifiable, Equatable {
 @MainActor
 @Observable
 final class StashStore {
+    struct Preview {
+        let note: StashNote
+        let image: NSImage?
+    }
+
     var document: StashDocument
     var selectedNoteIDs: Set<UUID> = []
     var lastSelectedNoteID: UUID?
@@ -24,7 +29,11 @@ final class StashStore {
     var editingNoteID: UUID?
     private(set) var copyFeedbackID = 0
     private(set) var actionFeedbackID = 0
-    private(set) var previewNoteID: UUID?
+    private(set) var preview: Preview? {
+        didSet { onPreviewChange?(preview) }
+    }
+    @ObservationIgnored var onPreviewChange: ((Preview?) -> Void)?
+    var previewNoteID: UUID? { preview?.note.id }
     private(set) var removedNotes: [StashNote]?
     var pasteTargetName: String?
 
@@ -148,7 +157,7 @@ final class StashStore {
 
     func showPage(_ page: PanelPage, focusComposer: Bool = false) {
         panelPage = page
-        previewNoteID = nil
+        closePreview()
         clearSelection()
         isPageHeaderFocused = !focusComposer
         editingNoteID = nil
@@ -565,12 +574,17 @@ final class StashStore {
         return true
     }
 
-    // MARK: - Contextual Cmd+K Action Palette
+    // MARK: - Card preview
 
     func showPreview(_ id: UUID) {
-        guard panelPage == .stash, visibleNotes.contains(where: { $0.id == id }) else { return }
+        guard panelPage == .stash, let note = visibleNotes.first(where: { $0.id == id }) else { return }
         closeActionPalette()
-        previewNoteID = id
+        let image = imageURL(for: note).flatMap { url -> NSImage? in
+            guard let image = NSImage(contentsOf: url), image.isValid,
+                  image.size.width > 0, image.size.height > 0 else { return nil }
+            return image
+        }
+        preview = Preview(note: note, image: image)
     }
 
     func stepPreview(up: Bool) {
@@ -578,11 +592,11 @@ final class StashStore {
         guard let id = previewNoteID, let index = ids.firstIndex(of: id) else { return }
         let next = index + (up ? -1 : 1)
         guard ids.indices.contains(next) else { return }
-        previewNoteID = ids[next]
+        showPreview(ids[next])
     }
 
     func closePreview() {
-        previewNoteID = nil
+        if preview != nil { preview = nil }
     }
 
     func showRecentlyRemoved() {

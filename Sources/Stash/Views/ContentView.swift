@@ -43,6 +43,8 @@ struct ContentView: View {
 
     var body: some View {
         let panelShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let inlinePreview = store.preview?.image == nil ? store.preview?.note : nil
+        let previewAnimation: Animation? = reduceMotion || inlinePreview == nil ? nil : .easeOut(duration: 0.14)
         ZStack {
             EatyInk.panelBackground(colorScheme)
 
@@ -62,8 +64,8 @@ struct ContentView: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: store.panelPage)
                 }
             }
-            .blur(radius: store.previewNoteID == nil || reduceMotion ? 0 : 4)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.previewNoteID)
+            .blur(radius: inlinePreview == nil || reduceMotion ? 0 : 4)
+            .animation(previewAnimation, value: inlinePreview != nil)
             .allowsHitTesting(store.previewNoteID == nil)
             .accessibilityHidden(store.previewNoteID != nil)
 
@@ -75,16 +77,15 @@ struct ContentView: View {
         .overlayPreferenceValue(CardBounds<PreviewAnchor>.self) { bounds in
             GeometryReader { proxy in
                 ZStack {
-                    if let id = store.previewNoteID, let note = store.note(for: id) {
-                        CardPreview(note: note, imageURL: store.imageURL(for: note),
-                                    order: store.orderedVisibleNoteIDs, onClose: store.closePreview)
+                    if let note = inlinePreview {
+                        CardPreview(note: note, order: store.orderedVisibleNoteIDs, onClose: store.closePreview)
                             .clipShape(panelShape)
-                            .transition(.preview(from: bounds[id].map { proxy[$0] }, in: proxy.size, reduced: reduceMotion))
+                            .transition(.preview(from: bounds[note.id].map { proxy[$0] }, in: proxy.size, reduced: reduceMotion))
                     }
                 }
-                .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.04), value: store.previewNoteID != nil)
+                .animation(previewAnimation, value: inlinePreview != nil)
             }
-            .allowsHitTesting(store.previewNoteID != nil)
+            .allowsHitTesting(inlinePreview != nil)
         }
         .overlay {
             if store.isShowingShortcutHints && !store.isActionPaletteOpen
@@ -152,7 +153,6 @@ struct ContentView: View {
                                     imageURL: store.imageURL(for: note),
                                     isSelected: store.selectedNoteIDs.contains(note.id),
                                     selectionNumber: numbers[note.id],
-                                    isFocused: (store.editingNoteID ?? store.keyboardFocusedNoteID) == note.id,
                                     isExpanded: store.expandedNoteIDs.contains(note.id),
                                     isEditing: store.editingNoteID == note.id,
                                     isCompleting: completion,
@@ -162,10 +162,6 @@ struct ContentView: View {
                                         store.selectNote(note.id, additive: true, range: flags.contains(.shift))
                                     },
                                     onInsert: { onInsertNote(note.id) },
-                                    onPreview: {
-                                        onRequestPanelFocus()
-                                        store.showPreview(note.id)
-                                    },
                                     onCommitEdit: {
                                         store.updateNote(id: note.id, content: inlineEditDraft)
                                         store.editingNoteID = nil
@@ -688,21 +684,16 @@ private struct NoteCardView: View {
     let imageURL: URL?
     let isSelected: Bool
     let selectionNumber: Int?
-    let isFocused: Bool
     let isExpanded: Bool
     let isEditing: Bool
     let isCompleting: Bool
     @Binding var editDraft: String
     let onSelect: (NSEvent.ModifierFlags) -> Void
     let onInsert: () -> Void
-    let onPreview: () -> Void
     let onCommitEdit: () -> Void
     let onCancelEdit: () -> Void
 
     @FocusState private var inlineFocused: Bool
-    @State private var isHovered = false
-    @State private var visibleHeight: CGFloat = 0
-    @State private var measuredHeight: CGFloat = 0
 
     private var showsCompletedStyle: Bool { note.isDone && !isCompleting }
 
@@ -722,7 +713,7 @@ private struct NoteCardView: View {
                     cardContent
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Pastes and removes this card, or copies and keeps it if there is no input")
+                .accessibilityHint("Pastes and removes this card, or copies and keeps it if there is no input. Hold Space to preview.")
             }
         }
         .overlay(alignment: .topLeading) {
@@ -741,26 +732,6 @@ private struct NoteCardView: View {
             .padding(.top, 8.5)
             .disabled(isEditing)
         }
-        .overlay(alignment: .topLeading) {
-            if !isEditing && (imageURL != nil || measuredHeight > visibleHeight + 1) {
-                Button(action: onPreview) {
-                    Image(systemName: "eye")
-                        .font(.system(size: 12))
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(EatyInk.secondaryInk)
-                .help("Preview (Space)")
-                .accessibilityLabel("Preview card")
-                .padding(.leading, 9)
-                .padding(.top, 33)
-                .opacity(isHovered || isFocused ? 1 : 0)
-                .allowsHitTesting(isHovered || isFocused)
-            }
-        }
-        .onHover { isHovered = $0 }
-        .accessibilityAction(named: "Preview") { if !isEditing { onPreview() } }
     }
 
     private var cardContent: some View {
@@ -783,11 +754,10 @@ private struct NoteCardView: View {
             } else {
                 VStack(alignment: .leading, spacing: 7) {
                     if !note.content.isEmpty {
-                        let text = Text(queueTypography(note.content))
+                        Text(queueTypography(note.content))
                             .font(.system(size: 13.5, design: .rounded))
                             .monospacedDigit()
                             .lineSpacing(2.5)
-                        text
                             .foregroundStyle(showsCompletedStyle ? EatyInk.ink.opacity(0.6) : EatyInk.ink)
                             .strikethrough(showsCompletedStyle, color: .secondary)
                             .lineLimit(isExpanded ? nil : 3)
@@ -795,14 +765,6 @@ private struct NoteCardView: View {
                             .cardBounds(note.id, for: PreviewAnchor.self)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
-                            .background {
-                                // A fourth line detects clipping without laying out a whole long draft.
-                                text.lineLimit(4)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .hidden()
-                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredHeight = $0 }
-                            }
                     }
 
                     if let imageURL, let nsImage = NSImage(contentsOf: imageURL) {
@@ -810,7 +772,6 @@ private struct NoteCardView: View {
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(maxHeight: isExpanded ? 260 : 116)
-                            .cardBounds(note.id, for: PreviewAnchor.self)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -820,7 +781,7 @@ private struct NoteCardView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: imageURL == nil ? nil : 38, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.leading, 27)
@@ -831,7 +792,6 @@ private struct NoteCardView: View {
 private struct CardPreview: View {
     @Environment(\.colorScheme) private var scheme
     let note: StashNote
-    let imageURL: URL?
     let order: [UUID]
     let onClose: () -> Void
 
@@ -851,17 +811,14 @@ private struct CardPreview: View {
                         .accessibilityLabel("Card \(index + 1) of \(order.count), up and down to browse")
                 }
                 Spacer()
-                Text("Space / Esc").foregroundStyle(EatyInk.secondaryInk)
+                Text("Release Space").foregroundStyle(EatyInk.secondaryInk)
             }
             .font(.system(size: 12))
             .padding(12)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if let imageURL, let image = NSImage(contentsOf: imageURL) {
-                        Image(nsImage: image).resizable().scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                    } else if note.imagePath != nil {
+                    if note.imagePath != nil {
                         Label("Screenshot unavailable", systemImage: "photo").foregroundStyle(EatyInk.secondaryInk)
                     }
                     if !note.content.isEmpty {

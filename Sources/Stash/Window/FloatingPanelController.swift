@@ -49,6 +49,7 @@ final class StashFloatingPanel: NSPanel {
 final class FloatingPanelController {
     let panel: StashFloatingPanel
     var onKeyEvent: ((NSEvent) -> Bool)?
+    var onCancelPreview: (() -> Void)?
     var onShortcutHints: ((Bool) -> Void)?
     private var hintTask: Task<Void, Never>?
     var onPageSwipe: ((Bool) -> Bool)?
@@ -58,6 +59,7 @@ final class FloatingPanelController {
     private var hudWindow: NSPanel?
     private var hudHideTask: Task<Void, Never>?
     private var editWindow: NSWindow?
+    private var imagePreview: ImagePreviewPanel?
 
     init(rootView: some View) {
         let defaultFrame = NSRect(x: 0, y: 0, width: 344, height: 600)
@@ -71,10 +73,17 @@ final class FloatingPanelController {
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         self.panel.contentView = hosting
 
-        panel.onResignKey = { [weak self] in self?.cancelShortcutHints() }
-        let events: NSEvent.EventTypeMask = [.keyDown, .scrollWheel, .flagsChanged, .leftMouseDown, .rightMouseDown]
+        panel.onResignKey = { [weak self] in
+            self?.cancelShortcutHints()
+            self?.onCancelPreview?()
+        }
+        let events: NSEvent.EventTypeMask = [.keyDown, .keyUp, .scrollWheel, .flagsChanged, .leftMouseDown, .rightMouseDown]
         self.eventMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
             guard let self, self.panel.isVisible else { return event }
+            if event.type == .keyUp {
+                guard event.keyCode == 49, self.panel.isKeyWindow || event.window === self.panel else { return event }
+                return self.onKeyEvent?(event) == true ? nil : event
+            }
             if self.panel.isKeyWindow { self.updateShortcutHints(for: event) }
             guard event.window === self.panel else { return event }
             if event.type == .keyDown {
@@ -112,6 +121,7 @@ final class FloatingPanelController {
     }
 
     func stop() {
+        onCancelPreview?()
         cancelShortcutHints()
         if let m = eventMonitor {
             NSEvent.removeMonitor(m)
@@ -133,6 +143,7 @@ final class FloatingPanelController {
     }
 
     func displayConfigurationChanged() {
+        onCancelPreview?()
         fitPanelToScreen(preferPointerScreen: false)
     }
 
@@ -162,8 +173,20 @@ final class FloatingPanelController {
     }
 
     func hide() {
+        onCancelPreview?()
         cancelShortcutHints()
         panel.orderOut(nil)
+    }
+
+    func updateImagePreview(_ preview: StashStore.Preview?) {
+        guard let preview, let image = preview.image, let screen = panel.screen ?? NSScreen.main else {
+            imagePreview?.orderOut(nil)
+            imagePreview = nil
+            return
+        }
+        let window = imagePreview ?? ImagePreviewPanel()
+        imagePreview = window
+        window.present(image: image, caption: preview.note.content, on: screen, above: panel)
     }
 
     func toggle() {

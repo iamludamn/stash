@@ -142,6 +142,6 @@ extension AnyTransition {
         guard !reduced, let source, size.width > 0, size.height > 0 else { return .opacity }
         let zoom = AnyTransition.scale(scale: min(0.8, max(0.16, source.height / size.height)))
             .combined(with: .offset(x: source.midX - size.width / 2, y: source.midY - size.height / 2))
-        return .asymmetric(insertion: zoom, removal: zoom.combined(with: .opacity).animation(.easeIn(duration: 0.16)))
+        return .asymmetric(insertion: zoom, removal: .identity)
     }
 }

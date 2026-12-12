@@ -49,6 +49,12 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         )
 
         panelController = FloatingPanelController(rootView: rootView)
+        store.onPreviewChange = { [weak self] preview in
+            self?.panelController.updateImagePreview(preview)
+        }
+        panelController.onCancelPreview = { [weak self] in
+            self?.store.closePreview()
+        }
         bridge.onExternalAppActivated = { [weak self] in
             guard let self, self.panelController.panel.isVisible else { return }
             self.store.pasteTargetName = self.bridge.capturedPasteTargetName
@@ -237,6 +243,13 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handlePanelKeyEvent(_ event: NSEvent) -> Bool {
+        // Release always wins, even if a modifier or first responder changed mid-hold.
+        if event.type == .keyUp {
+            guard event.keyCode == 49, store.previewNoteID != nil else { return false }
+            store.closePreview()
+            return true
+        }
+
         // Never interfere with active IME composition (WeType / Apple Pinyin)
         if let tv = panelController.panel.firstResponder as? NSTextView, tv.hasMarkedText() {
             return false
@@ -252,7 +265,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 store.stepPreview(up: event.keyCode == 126)
                 return true
             }
-            if plain && (event.keyCode == 53 || event.keyCode == 49) {
+            if event.keyCode == 49 { return true }
+            if plain && event.keyCode == 53 {
                 if !event.isARepeat { store.closePreview() }
                 return true
             }

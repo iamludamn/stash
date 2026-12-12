@@ -21,7 +21,7 @@ struct ShortcutHints: View {
         VStack(alignment: .leading, spacing: 0) {
             if store.previewNoteID != nil {
                 if store.orderedVisibleNoteIDs.count > 1 { row("Browse cards", "↑  ↓") }
-                row("Close preview", "Space / Esc")
+                row("Close preview", "Release Space")
             } else {
                 if inComposer {
                     row("Focus page tabs", "Tab")
@@ -45,7 +45,7 @@ struct ShortcutHints: View {
     @ViewBuilder private var listHints: some View {
         if store.panelPage == .stash {
             if store.keyboardFocusedNoteID != nil {
-                row("Preview", "Space")
+                row("Preview", "Hold Space")
                 row("Toggle selection", "⌘↩")
             }
             if !store.visibleNotes.isEmpty { row("Select all", "⌘A") }
