@@ -235,7 +235,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @discardableResult
-    private func changePanelPage(to page: StashStore.PanelPage) -> Bool {
+    private func changePanelPage(to page: PanelPage) -> Bool {
         guard store.panelPage != page else { return false }
         panelController.panel.makeFirstResponder(panelController.panel)
         store.showPage(page)
@@ -635,9 +635,9 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             switch outcome {
             case .inserted(let name):
                 if self.store.deleteNotes(payload.ids, action: "Inserted") {
-                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Removed from Clips", event: .paste)
+                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Removed from \(PanelPage.stash.title)", event: .paste)
                 } else {
-                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Kept in Clips")
+                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Still in \(PanelPage.stash.title)")
                 }
             case .copiedWithoutInput:
                 self.panelController.showWithoutStealingFocus()

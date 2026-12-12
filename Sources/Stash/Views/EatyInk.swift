@@ -113,7 +113,7 @@ struct PenUnderline: Shape {
     }
 }
 
-/// Round badges indicate clip selection. Square checkboxes complete tasks.
+/// Round badges indicate selection. Square checkboxes mark completion.
 struct InkCheck: View {
     let checked: Bool
     var number: Int?

@@ -1,5 +1,21 @@
 import Foundation
 
+enum PanelPage {
+    case stash
+    case shelf
+
+    var title: String {
+        switch self {
+        case .stash: "Later"
+        case .shelf: "Keep"
+        }
+    }
+
+    var moveTitle: String { "Move to \(title)" }
+    var shortcut: String { self == .stash ? "⌘1" : "⌘2" }
+    var other: PanelPage { self == .stash ? .shelf : .stash }
+}
+
 struct StashNote: Identifiable, Codable, Equatable, Hashable {
     let id: UUID
     var content: String
@@ -105,7 +121,7 @@ enum MarkdownHelper {
         var blocks: [String] = []
 
         if !document.todos.isEmpty {
-            var todoLines = ["## Tasks"]
+            var todoLines = ["## \(PanelPage.shelf.title)"]
             for todo in document.todos {
                 let box = todo.isDone ? "[x]" : "[ ]"
                 let flattened = todo.title.replacingOccurrences(of: "\n", with: "\n  ")
@@ -115,7 +131,7 @@ enum MarkdownHelper {
         }
 
         if !document.notes.isEmpty {
-            var noteLines: [String] = document.todos.isEmpty ? [] : ["## Clips"]
+            var noteLines: [String] = document.todos.isEmpty ? [] : ["## \(PanelPage.stash.title)"]
             for note in document.notes {
                 let box = note.isDone ? "[x]" : "[ ]"
                 let flattened = note.content

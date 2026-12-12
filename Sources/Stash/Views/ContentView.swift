@@ -122,7 +122,7 @@ struct ContentView: View {
         .tint(EatyInk.ink)
     }
 
-    // MARK: - Clips and Tasks
+    // MARK: - Panel pages
 
     private func haptic() {
         guard !reduceMotion else { return }
@@ -300,7 +300,7 @@ struct ContentView: View {
                 text: $store.todoComposerText,
                 isFocused: $isTodoComposerFocused,
                 height: $todoComposerHeight,
-                placeholder: "Add a task…",
+                placeholder: "Add something to keep",
                 focusTrigger: store.todoFocusRequestID,
                 onFocus: { store.todoFocusRequestID += 1 },
                 onSubmit: { _ = store.submitTodoComposer() }
@@ -326,8 +326,8 @@ struct ContentView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Eaty, open Clips")
-            .help("Eaty · Open Clips")
+            .accessibilityLabel("Eaty, open \(PanelPage.stash.title)")
+            .help("Eaty · Open \(PanelPage.stash.title)")
         }
         .overlay(alignment: .trailing) {
             if store.panelPage == .stash && store.editingNoteID == nil {
@@ -357,7 +357,7 @@ struct ContentView: View {
         .padding(.bottom, 4)
     }
 
-    private func pageTab(_ page: StashStore.PanelPage) -> some View {
+    private func pageTab(_ page: PanelPage) -> some View {
         let isSelected = store.panelPage == page
         return Button {
             onRequestPanelFocus()
@@ -386,15 +386,18 @@ struct ContentView: View {
         let count = store.selectedNoteIDs.count
         let separateSelection = store.hasExtendedSelection
         let quantity = separateSelection ? " 1" : ""
-        let action = store.pasteTargetName.map { "Paste\(quantity) to \($0)" } ?? "Copy\(quantity) & keep"
-        let detail = store.pasteTargetName.map { "Paste the focused card to \($0) and remove it from Clips" }
-            ?? "Copy the focused card and keep it in Clips"
+        let detail = store.pasteTargetName.map { "Paste the focused card to \($0) and remove it from \(PanelPage.stash.title)" }
+            ?? "Copy the focused card and leave it in \(PanelPage.stash.title)"
 
         return HStack(spacing: 12) {
             Button { onInsertNote(focus) } label: {
-                ViewThatFits(in: .horizontal) {
-                    Text("↩  \(action)").fixedSize()
-                    Text(store.pasteTargetName == nil ? "↩  Copy\(quantity)" : "↩  Paste\(quantity)")
+                if let target = store.pasteTargetName {
+                    ViewThatFits(in: .horizontal) {
+                        Text("↩  Paste\(quantity) to \(target)").fixedSize()
+                        Text("↩  Paste\(quantity)")
+                    }
+                } else {
+                    Text("↩  Copy\(quantity)")
                 }
             }
             .accessibilityLabel(detail)
@@ -604,9 +607,9 @@ struct ContentView: View {
             EatyMark(note: 0, blink: 1)
                 .rotationEffect(.degrees(8))
                 .frame(width: 52, height: 52)
-            Text("No tasks yet")
+            Text("Nothing saved yet")
                 .font(EatyInk.heading)
-            Text("Add a task below or move a clip here.")
+            Text("Write below or move text from \(PanelPage.stash.title).")
                 .font(.system(size: 12))
                 .foregroundStyle(EatyInk.secondaryInk)
         }
@@ -905,7 +908,7 @@ private struct TodoRowView: View {
         }
         .modifier(QueueCardSurface(id: todo.id))
         .contextMenu {
-            Button("Move to Clips") { onMoveToStash() }
+            Button(PanelPage.stash.moveTitle) { onMoveToStash() }
             Button("Copy") { onCopy() }
             Divider()
             Button(todo.isDone ? "Mark as Undone" : "Mark as Done") {

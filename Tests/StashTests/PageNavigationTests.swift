@@ -4,7 +4,7 @@ import Testing
 
 @MainActor
 struct PageNavigationTests {
-    @Test func clipsAndTasksDescribeTheSameDestinationsAcrossActionsAndFeedback() throws {
+    @Test func laterAndKeepMatchAcrossTabsActionsAndFeedback() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = StashStore(storageDirectory: directory)
@@ -12,24 +12,40 @@ struct PageNavigationTests {
             store.currentActionPaletteItems(targetAppName: nil).first { $0.id == id }?.title
         }
 
-        let clip = try #require(store.appendNote(content: "Test the shortcuts", sourceApp: nil))
-        #expect(store.panelPage.title == "Clips")
-        #expect(title("panel.toggleTodo") == "Open Tasks")
-        store.selectNote(clip.id)
-        #expect(title("note.moveToTodo") == "Move to Tasks")
-        #expect(store.moveNotesToShelf([clip.id]))
-        #expect(store.statusBanner == "Moved to Tasks · ⌘Z")
+        let card = try #require(store.appendNote(content: "Test the shortcuts", sourceApp: nil))
+        #expect(store.panelPage.title == "Later")
+        #expect(title("panel.toggleTodo") == "Open Keep")
+        #expect(title("panel.newTodo") == "Add to Keep")
+        store.selectNote(card.id)
+        #expect(title("note.moveToTodo") == "Move to Keep")
+        #expect(store.moveNotesToShelf([card.id]))
+        #expect(store.statusBanner == "Moved to Keep · ⌘Z")
 
         store.showPage(.shelf)
-        #expect(store.panelPage.title == "Tasks")
-        #expect(title("panel.toggleTodo") == "Open Clips")
+        #expect(store.panelPage.title == "Keep")
+        #expect(title("panel.toggleTodo") == "Open Later")
         #expect(store.moveKeyboardFocus(up: false, fromComposer: false))
-        #expect(title("todo.moveToStash") == "Move to Clips")
-        let taskID = try #require(store.keyboardFocusedTodoID)
-        #expect(store.moveTodoToStash(taskID))
-        #expect(store.statusBanner == "Moved to Clips · ⌘Z")
-        #expect(store.document.notes.map(\.content) == [clip.content])
+        #expect(store.actionPaletteHeaderTitle == "Item Actions")
+        #expect(title("todo.moveToStash") == "Move to Later")
+        let itemID = try #require(store.keyboardFocusedTodoID)
+        #expect(store.moveTodoToStash(itemID))
+        #expect(store.statusBanner == "Moved to Later · ⌘Z")
+        #expect(store.document.notes.map(\.content) == [card.content])
         #expect(store.document.todos.isEmpty)
+    }
+
+    @Test func copyingACaptionToKeepLeavesTheScreenshotInLater() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let image = try #require(store.appendScreenshot(pngData: Data([1, 2, 3]), caption: "Review layout"))
+        store.selectNote(image.id)
+        let actions = store.currentActionPaletteItems(targetAppName: nil)
+        #expect(actions.first { $0.id == "note.moveToTodo" }?.title == "Copy Caption to Keep")
+        #expect(store.moveNotesToShelf([image.id]))
+        #expect(store.statusBanner == "Copied caption to Keep · ⌘Z")
+        #expect(store.document.notes == [image])
+        #expect(store.document.todos.map(\.title) == [image.content])
     }
 
     @Test func shelfNavigationStaysOnShelfAndPreservesDrafts() throws {

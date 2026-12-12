@@ -50,22 +50,6 @@ final class StashStore {
     var composerFocusRequestID: Int = 0
     private(set) var stashScrollToEndRequestID: Int = 0
 
-    // Longer-term Todo drawer (collapsed by default at top of panel; toggled via click or Cmd+K)
-    enum PanelPage {
-        case stash
-        case shelf
-
-        var title: String {
-            switch self {
-            case .stash: "Clips"
-            case .shelf: "Tasks"
-            }
-        }
-
-        var shortcut: String { self == .stash ? "⌘1" : "⌘2" }
-        var other: PanelPage { self == .stash ? .shelf : .stash }
-    }
-
     private(set) var panelPage: PanelPage = .stash
     var todoComposerText: String = ""
     var todoFocusRequestID: Int = 0
@@ -179,7 +163,7 @@ final class StashStore {
         let trimmed = todoComposerText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         guard addTodo(title: trimmed) != nil else {
-            flashStatus("Failed to save task")
+            flashStatus("Failed to save item")
             return false
         }
         todoComposerText = ""
@@ -192,7 +176,7 @@ final class StashStore {
         guard !trimmed.isEmpty else { return nil }
         let todo = StashTodo(title: trimmed)
         document.todos.append(todo)
-        guard save(action: "Added task") else {
+        guard save(action: "Added to \(PanelPage.shelf.title)") else {
             document.todos.removeAll { $0.id == todo.id }
             return nil
         }
@@ -206,7 +190,7 @@ final class StashStore {
         document.todos[idx].updatedAt = Date()
         let action = document.todos[idx].isDone ? "Completed" : "Marked as undone"
         guard saveUndoableChange(from: snapshot, action: action) else {
-            flashStatus("Failed to update task")
+            flashStatus("Failed to update item")
             return
         }
         actionFeedbackID += 1
@@ -223,8 +207,8 @@ final class StashStore {
         let snapshot = document
         document.todos[idx].title = trimmed
         document.todos[idx].updatedAt = Date()
-        guard saveUndoableChange(from: snapshot, action: "Edited task") else {
-            flashStatus("Failed to save task")
+        guard saveUndoableChange(from: snapshot, action: "Edited item") else {
+            flashStatus("Failed to save item")
             return
         }
     }
@@ -235,7 +219,7 @@ final class StashStore {
         let snapshot = document
         document.todos.removeAll { $0.id == id }
         guard saveUndoableChange(from: snapshot, action: "Deleted") else {
-            flashStatus("Failed to delete task")
+            flashStatus("Failed to delete item")
             return false
         }
         if editingTodoID == id {
@@ -252,14 +236,14 @@ final class StashStore {
         guard document.todos.contains(where: \.isDone) else { return false }
         let snapshot = document
         document.todos.removeAll { $0.isDone }
-        guard saveUndoableChange(from: snapshot, action: "Cleared completed tasks") else {
-            flashStatus("Failed to clear completed tasks")
+        guard saveUndoableChange(from: snapshot, action: "Cleared completed items") else {
+            flashStatus("Failed to clear completed items")
             return false
         }
         return true
     }
 
-    /// Screenshot captions can be copied to Tasks while keeping their attachments in Clips.
+    /// Copy screenshot captions without moving the original images.
     @discardableResult
     func moveNotesToShelf(_ ids: Set<UUID>) -> Bool {
         let notes = document.notes.filter { ids.contains($0.id) }
@@ -271,9 +255,9 @@ final class StashStore {
         let movedIDs = Set(notes.filter { $0.imagePath == nil }.map(\.id))
         document.todos.append(contentsOf: zip(notes, titles).map { StashTodo(title: $1, isDone: $0.isDone) })
         document.notes.removeAll { movedIDs.contains($0.id) }
-        let action = movedIDs.isEmpty ? "Copied caption to Tasks" : "Moved to Tasks"
+        let action = movedIDs.isEmpty ? "Copied caption to \(PanelPage.shelf.title)" : "Moved to \(PanelPage.shelf.title)"
         guard saveUndoableChange(from: snapshot, action: action) else {
-            flashStatus("Failed to move to Tasks")
+            flashStatus("Failed to move to \(PanelPage.shelf.title)")
             return false
         }
 
@@ -291,8 +275,8 @@ final class StashStore {
         document.todos.removeAll { $0.id == todoID }
         document.notes.append(StashNote(content: todo.title, isDone: false, sourceApp: PanelPage.shelf.title))
 
-        guard saveUndoableChange(from: snapshot, action: "Moved to Clips") else {
-            flashStatus("Failed to move to Clips")
+        guard saveUndoableChange(from: snapshot, action: "Moved to \(PanelPage.stash.title)") else {
+            flashStatus("Failed to move to \(PanelPage.stash.title)")
             return false
         }
         if editingTodoID == todoID { editingTodoID = nil }
@@ -664,7 +648,7 @@ final class StashStore {
                imageCount == 0 || notes.count == 1 {
                 items.append(StashActionItem(
                     id: "note.moveToTodo",
-                    title: imageCount == 0 ? "Move to Tasks" : "Copy Caption to Tasks",
+                    title: imageCount == 0 ? PanelPage.shelf.moveTitle : "Copy Caption to \(PanelPage.shelf.title)",
                     systemImage: "tray.full"
                 ))
             }
@@ -692,7 +676,7 @@ final class StashStore {
                     title: todo.isDone ? "Mark as Undone" : "Mark as Done",
                     systemImage: "checkmark.circle"
                 ),
-                StashActionItem(id: "todo.moveToStash", title: "Move to Clips", systemImage: "tray.and.arrow.down"),
+                StashActionItem(id: "todo.moveToStash", title: PanelPage.stash.moveTitle, systemImage: "tray.and.arrow.down"),
                 StashActionItem(id: "todo.copy", title: "Copy", systemImage: "doc.on.doc"),
                 StashActionItem(id: "todo.edit", title: "Edit", systemImage: "pencil"),
                 StashActionItem(id: "todo.delete", title: "Delete", systemImage: "trash", isDestructive: true)
@@ -706,11 +690,11 @@ final class StashStore {
                 title: "Open \(panelPage.other.title)",
                 systemImage: "tray.full"
             ),
-            StashActionItem(id: "panel.newTodo", title: "Add a Task", systemImage: "plus.circle")
+            StashActionItem(id: "panel.newTodo", title: "Add to \(PanelPage.shelf.title)", systemImage: "plus.circle")
         ]
         if panelPage == .stash { items.insert(recent, at: 0) }
         if completedTodoCount > 0 {
-            items.append(StashActionItem(id: "panel.clearDoneTodos", title: "Clear Completed Tasks", systemImage: "trash.slash"))
+            items.append(StashActionItem(id: "panel.clearDoneTodos", title: "Clear Completed in \(PanelPage.shelf.title)", systemImage: "trash.slash"))
         }
         items.append(StashActionItem(id: "panel.copyAllMarkdown", title: "Copy All as Markdown", systemImage: "doc.text"))
         items.append(StashActionItem(id: "panel.revealFiles", title: "Reveal Local Files in Finder", systemImage: "folder"))
@@ -724,7 +708,7 @@ final class StashStore {
             if count > 0 { return count == 1 ? "Selected Item" : "\(count) Selected" }
         }
         if keyboardFocusedTodoID != nil {
-            return "Task Actions"
+            return "Item Actions"
         }
         return "Actions"
     }
