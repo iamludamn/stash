@@ -2,21 +2,21 @@ import SwiftUI
 
 enum EatyInk {
     static let heading = Font.custom("IowanOldStyle-Black", size: 20)
-    // Shared by the SwiftUI panel and the AppKit annotation controls.
-    static let cream = NSColor(srgbRed: 1, green: 0.947, blue: 0.845, alpha: 1)
-    static let cocoa = NSColor(srgbRed: 0.155, green: 0.132, blue: 0.11, alpha: 1)
+
+    // Opaque, neutral surfaces shared by SwiftUI and the AppKit annotation controls.
+    static let lightPage = NSColor(white: 0.945, alpha: 1)
+    static let darkPage = NSColor(white: 0.11, alpha: 1)
+    static let lightPaper = NSColor(white: 0.985, alpha: 1)
+    static let darkPaper = NSColor(white: 0.20, alpha: 1)
 
     static let ink = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? cream : cocoa
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? lightPage : darkPage
     })
     static let secondaryInk = ink.opacity(0.72)
 
     static func page(_ scheme: ColorScheme) -> Color {
-        Color(nsColor: scheme == .dark ? cocoa : cream)
+        Color(nsColor: scheme == .dark ? darkPage : lightPage)
     }
-
-    static let lightPaper = NSColor(srgbRed: 1, green: 0.988, blue: 0.946, alpha: 1)
-    static let darkPaper = NSColor(srgbRed: 0.245, green: 0.208, blue: 0.163, alpha: 1)
 
     static func paper(_ scheme: ColorScheme) -> Color {
         Color(nsColor: scheme == .dark ? darkPaper : lightPaper)
@@ -205,10 +205,10 @@ struct CaptureHUD: View {
             Text(text).font(.system(size: 13, weight: .semibold, design: .rounded))
         }
         .environment(\.colorScheme, .dark)
-        .foregroundStyle(Color(nsColor: EatyInk.cream))
+        .foregroundStyle(EatyInk.page(.light))
         .padding(.horizontal, 13)
         .padding(.vertical, 7)
-        .background(Color(nsColor: EatyInk.cocoa), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .background(EatyInk.page(.dark), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .strokeBorder(.white.opacity(0.33), lineWidth: 1)

@@ -67,7 +67,7 @@ final class AnnotateCanvas: NSView {
 
     private let cornerRadius: CGFloat = 12
     private static let backdrop = NSColor(name: nil) { ap in
-        ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? EatyInk.cocoa : EatyInk.cream
+        ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? EatyInk.darkPage : EatyInk.lightPage
     }
     private var lineWidth: CGFloat { max(4, iw / 300) }
 

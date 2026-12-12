@@ -467,7 +467,7 @@ struct ContentView: View {
                         VStack(spacing: 0) {
                             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                 let isHighlighted = index == activeIdx
-                                Button {
+                                Button(role: item.isDestructive ? .destructive : nil) {
                                     onExecuteActionItem(item.id)
                                 } label: {
                                     HStack(spacing: 8) {
@@ -480,7 +480,7 @@ struct ContentView: View {
                                                 .frame(width: 16)
                                         }
                                         Text(item.title)
-                                            .font(.system(size: 12))
+                                            .font(.system(size: 12, weight: item.isDestructive ? .semibold : .regular))
                                             .lineLimit(1)
                                             .help(item.title)
                                         Spacer(minLength: 0)
@@ -491,7 +491,7 @@ struct ContentView: View {
                                                 .fixedSize()
                                         }
                                     }
-                                    .foregroundStyle(item.isDestructive ? Color.red : Color.primary)
+                                    .foregroundStyle(EatyInk.ink)
                                     .padding(.horizontal, 8)
                                     .frame(height: 26)
                                     .background {
