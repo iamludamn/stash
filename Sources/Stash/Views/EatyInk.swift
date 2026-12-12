@@ -14,6 +14,11 @@ enum EatyInk {
     })
     static let secondaryInk = ink.opacity(0.72)
 
+    // The panel canvas is independent of the paper, checkmarks and mascot.
+    static func panelBackground(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? page(scheme) : Color(white: 252.0 / 255)
+    }
+
     static func page(_ scheme: ColorScheme) -> Color {
         Color(nsColor: scheme == .dark ? darkPage : lightPage)
     }

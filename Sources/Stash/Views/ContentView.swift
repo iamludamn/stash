@@ -42,7 +42,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            EatyInk.page(colorScheme)
+            EatyInk.panelBackground(colorScheme)
 
             VStack(spacing: 0) {
                 pageTabs
