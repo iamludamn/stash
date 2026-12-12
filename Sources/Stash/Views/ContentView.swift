@@ -182,8 +182,8 @@ struct ContentView: View {
             }
             if store.statusBanner != nil {
                 statusMessage
-            } else if store.editingNoteID == nil {
-                actionHints
+            } else if let focus = store.keyboardFocusedNoteID, store.editingNoteID == nil {
+                cardActions(for: focus)
             }
             composerCard(
                 text: $store.composerText,
@@ -336,52 +336,42 @@ struct ContentView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private var actionHints: some View {
+    private func cardActions(for focus: UUID) -> some View {
         let count = store.selectedNoteIDs.count
-        let focus = store.keyboardFocusedNoteID
-        let single = count > 1 || (count == 1 && focus != store.selectedNoteIDs.first)
-        let quantity = single ? " 1" : ""
-        let insert = store.pasteTargetName.map { "Paste\(quantity) to \($0) & remove" } ?? "Copy\(quantity) & keep"
-        return VStack(spacing: 4) {
-            if let focus {
-                HStack {
-                    Button { onInsertNote(focus) } label: {
-                        Text("↩  \(insert)").lineLimit(1).truncationMode(.middle)
-                    }
-                    .help("Focused card only · \(insert)")
-                    Spacer(minLength: 6)
-                    if single {
-                        Text("\(count) selected").fontWeight(.semibold).fixedSize()
-                    }
+        let separateSelection = count > 1 || (count == 1 && !store.selectedNoteIDs.contains(focus))
+        let quantity = separateSelection ? " 1" : ""
+        let action = store.pasteTargetName.map { "Paste\(quantity) to \($0)" } ?? "Copy\(quantity) & keep"
+        let detail = store.pasteTargetName.map { "Paste the focused card to \($0) and remove it from Stash" }
+            ?? "Copy the focused card and keep it in Stash"
+
+        return HStack(spacing: 12) {
+            Button { onInsertNote(focus) } label: {
+                ViewThatFits(in: .horizontal) {
+                    Text("↩  \(action)").fixedSize()
+                    Text(store.pasteTargetName == nil ? "↩  Copy\(quantity)" : "↩  Paste\(quantity)")
                 }
             }
-            HStack(spacing: 8) {
-                if let focus {
-                    Button("Space  Preview") { store.showPreview(focus) }
-                    if count > 0 {
-                        Spacer(minLength: 0)
-                        Button(count > 1 ? "⌘C  Copy \(count)" : "⌘C  Copy") {
-                            store.copyNotes(asList: false)
-                        }
-                    }
-                } else if store.isPageHeaderFocused {
-                    Text("↓  Browse    ⇥  Write")
-                } else if !displayedNotes.isEmpty && store.composerText.isEmpty {
-                    Text("↑  Latest card")
-                } else {
-                    Text("↩  Save    ⇧↩  New line")
-                }
-                Spacer(minLength: 0)
-                Button("⌘K  Actions") {
-                    onRequestPanelFocus()
-                    store.toggleActionPalette()
-                }
+            .accessibilityLabel(detail)
+            .help(detail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if separateSelection {
+                Button("⌘C  Copy \(count)") { store.copyNotes(asList: false) }
+                    .fixedSize()
+                    .help("Copy the selected cards")
             }
-            .foregroundStyle(.primary.opacity(0.78))
+            Button("⌘K") {
+                onRequestPanelFocus()
+                store.toggleActionPalette()
+            }
+            .fixedSize()
+            .accessibilityLabel("Actions")
+            .help("Actions (⌘K)")
         }
         .buttonStyle(.plain)
-        .font(.system(size: 11, weight: .medium))
-        .padding(.horizontal, 18)
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.horizontal, 20)
         .padding(.bottom, 4)
     }
 
