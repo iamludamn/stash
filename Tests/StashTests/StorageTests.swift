@@ -4,6 +4,25 @@ import Testing
 
 @MainActor
 struct StorageTests {
+    @Test func rebrandKeepsLegacyFilesAndUserText() throws {
+        let directory = try makeStorageDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let note = StashNote(content: "Read the Stash docs")
+        var legacy = StashDocument()
+        legacy.notes = [note]
+        let json = directory.appendingPathComponent("stash.json")
+        try JSONEncoder().encode(legacy).write(to: json)
+
+        let store = StashStore(storageDirectory: directory)
+        #expect(store.document.notes == [note])
+        let todo = try #require(store.addTodo(title: "Upgrade to Eaty"))
+        let exported = try String(contentsOf: directory.appendingPathComponent("stash.md"), encoding: .utf8)
+        #expect(exported.contains("## Eaty\n- [ ] Read the Stash docs"))
+        let saved = try JSONDecoder().decode(StashDocument.self, from: Data(contentsOf: json))
+        #expect(saved.todos == [todo])
+        #expect(StashStore(storageDirectory: directory).document.notes == [note])
+    }
+
     @Test func legacySectionsDecodeAsNotes() throws {
         let noteJSON = """
         {"sections":[{"notes":[{"id":"77DEAA0A-939D-4F5E-8BC8-6B0D2B1C924A","content":"Legacy note","isDone":false,"createdAt":0,"updatedAt":0}]}]}

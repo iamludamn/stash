@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PopoutNoteEditorView: View {
+    @Environment(\.colorScheme) private var scheme
     @State private var draft: String
     let onSave: (String) -> Void
     let onCancel: () -> Void
@@ -18,7 +19,7 @@ struct PopoutNoteEditorView: View {
     var body: some View {
         VStack(spacing: 0) {
             TextEditor(text: $draft)
-                .font(.system(size: 13.5))
+                .font(.system(size: 13.5, design: .rounded))
                 .scrollContentBackground(.hidden)
                 .padding(14)
 
@@ -43,6 +44,7 @@ struct PopoutNoteEditorView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
         }
-        .background(.regularMaterial)
+        .tint(EatyInk.ink)
+        .background(EatyInk.page(scheme))
     }
 }

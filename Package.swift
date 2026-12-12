@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Stash",
+    name: "Eaty",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "Stash", targets: ["Stash"])
+        .executable(name: "Eaty", targets: ["Stash"])
     ],
     targets: [
         .executableTarget(

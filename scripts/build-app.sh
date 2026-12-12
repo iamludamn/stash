@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_NAME="Stash"
+APP_NAME="Eaty"
 BUILD_CONFIG="${1:-release}"
 INSTALL_DIR="${2:-$HOME/Applications}"
 APP_BUNDLE="$INSTALL_DIR/$APP_NAME.app"
@@ -37,7 +37,7 @@ iconutil -c icns "$ICONSET" -o "$ICON_DIR/$APP_NAME.icns"
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
-cp "$ICON_DIR/$APP_NAME.icns" assets/StashTemplate.svg "$APP_BUNDLE/Contents/Resources/"
+cp "$ICON_DIR/$APP_NAME.icns" assets/EatyTemplate.svg "$APP_BUNDLE/Contents/Resources/"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
@@ -48,16 +48,18 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
 <dict>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Eaty</string>
     <key>CFBundleExecutable</key>
-    <string>Stash</string>
+    <string>Eaty</string>
     <key>CFBundleIconFile</key>
-    <string>Stash.icns</string>
+    <string>Eaty.icns</string>
     <key>CFBundleIdentifier</key>
     <string>com.stash.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Stash</string>
+    <string>Eaty</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -71,9 +73,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAccessibilityUsageDescription</key>
-    <string>Stash needs Accessibility access to capture selected text, stash drafts, and paste back into your active input.</string>
+    <string>Eaty needs Accessibility access to capture selected text, save drafts, and paste back into your active input.</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Stash needs Screen Recording access to capture screenshots for annotation.</string>
+    <string>Eaty needs Screen Recording access to capture screenshots for annotation.</string>
 </dict>
 </plist>
 EOF

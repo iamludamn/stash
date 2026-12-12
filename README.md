@@ -1,8 +1,10 @@
-<img src="assets/icon.svg" width="64" height="64" alt="Stash icon">
+<img src="assets/icon.svg" width="64" height="64" alt="Eaty icon">
 
-# Stash
+# Eaty
 
-Stash is a local-first macOS scratchpad. Capture the text or screenshot you want to come back to, then reuse it from a floating panel. Keep longer-lived items in Shelf.
+**Just Shift It.**
+
+Eaty is a local-first macOS scratchpad. Capture the text or screenshot you want to come back to, then reuse it from a floating panel. Keep longer-lived items in Shelf.
 
 ## Build and run
 
@@ -10,31 +12,33 @@ Install Xcode or its command-line tools with Swift 6 or later. The app targets m
 
 ```sh
 ./scripts/build-app.sh release
-open "$HOME/Applications/Stash.app"
+open "$HOME/Applications/Eaty.app"
 ```
+
+When upgrading from Stash, quit the old app before opening Eaty. Both builds use the same notes, shortcuts and history.
 
 The build script accepts an optional destination as its second argument. It uses an available Apple signing identity or falls back to ad hoc signing for local use.
 
-## Use Stash
+## Use Eaty
 
-- Press left and right **Shift** together to capture selected text or a draft from a focused editor. With no suitable text, Stash opens a screenshot for annotation. Press **⌘↩** to save it directly to the list.
-- Double-tap **Right Shift** to show or hide the panel. The composer is focused when the shortcut opens Stash. Right-click the menu bar icon and choose **Settings…** to customize either global shortcut.
-- Use **↑** or **↓** to focus a card. The raised row marks the single card **Return** will use. The footer shows the expected destination. Stash pastes the card into the original input and removes it, or copies and keeps it if no editable input is available. Clicking a card's body uses just that card.
+- Press left and right **Shift** together to capture selected text or a draft from a focused editor. With no suitable text, Eaty opens a screenshot for annotation. Press **⌘↩** to save it directly to the list.
+- Double-tap **Right Shift** to show or hide the panel. The composer is focused when the shortcut opens Eaty. Right-click the menu bar icon and choose **Settings…** to customize either global shortcut.
+- Use **↑** or **↓** to focus a card. The raised row marks the single card **Return** will use. The footer shows the expected destination. Eaty pastes the card into the original input and removes it, or copies and keeps it if no editable input is available. Clicking a card's body uses just that card.
 - Press **Space** on a focused card to preview the full text and screenshot. Hover over or focus a card with clipped text or an image to reveal the preview button. Browse adjacent visible cards with **↑** and **↓**. Press **Space** or **Esc** to return to the original selection and focus.
 - A checkmark shows a single selection. When you select multiple cards, the circles show their copy order from top to bottom. Click a circle to toggle selection, or **Shift-click** to select a range. Press **⌘K** for actions on the selection.
 - Hold **⌘** alone for 0.4 seconds in the focused panel to see available shortcuts. Release it to hide the hints. **⌘K** lists shortcuts beside the corresponding actions.
-- With the list focused, **⌘E** edits one selected card or a focused Shelf item. **⌘A** selects all visible Stash cards. Text fields keep their normal editing shortcuts.
+- With the list focused, **⌘E** edits one selected card or a focused Shelf item. **⌘A** selects all visible Eaty cards. Text fields keep their normal editing shortcuts.
 - **⌘⌫** deletes the selection or the focused Shelf item and advances to the next row, falling back to the previous row at the end. Holding the keys deletes only once. **⌘Z** restores the whole batch.
 - **Esc** cancels the current edit, closes the preview or action menu, or reduces a multiple selection to the focused card. Press it again with no active layer to dismiss the panel.
-- Click the clock in Stash or choose **Recently Removed** from **⌘K** to recover one of the last 20 deleted or pasted-and-removed cards, even after restarting. Choose a card and press **Return** to restore it to the end of Stash. This leaves the external app unchanged.
-- Use **⌘↑** or **⌘↓** to move and add cards to the selection. Reversing direction retraces those steps and removes cards added along the way. **⌘Return** toggles the focused card without moving focus, so you can skip cards as you go. **Shift–↑** and **Shift–↓** select a range. **⌘C** or **Copy** in the action menu copies the selected cards together and keeps them in Stash. Editors that accept rich text attachments can paste the text and images together. Plain-text fields receive the text.
-- Switch between **Stash** and **Shelf** with **←** and **→**, the centered tabs, or **⌘1** and **⌘2**. In a composer with text, **←** and **→** move the cursor. Press **↑** from the composer to focus the last card, and press **↓** from the last card to return to the composer. Press **⌘K** for contextual actions or **⌘Z** to undo a recent change.
+- Click the clock in Eaty or choose **Recently Removed** from **⌘K** to recover one of the last 20 deleted or pasted-and-removed cards, even after restarting. Choose a card and press **Return** to restore it to the end of Eaty. This leaves the external app unchanged.
+- Use **⌘↑** or **⌘↓** to move and add cards to the selection. Reversing direction retraces those steps and removes cards added along the way. **⌘Return** toggles the focused card without moving focus, so you can skip cards as you go. **Shift–↑** and **Shift–↓** select a range. **⌘C** or **Copy** in the action menu copies the selected cards together and keeps them in Eaty. Editors that accept rich text attachments can paste the text and images together. Plain-text fields receive the text.
+- Switch between **Eaty** and **Shelf** with **←** and **→**, the tabs at the top, or **⌘1** and **⌘2**. In a composer with text, **←** and **→** move the cursor. Press **↑** from the composer to focus the last card, and press **↓** from the last card to return to the composer. Press **⌘K** for contextual actions or **⌘Z** to undo a recent change.
 
 ## Permissions and storage
 
-Accessibility access lets Stash inspect selections and focused inputs and paste content. Screen Recording access enables screenshot capture. macOS may also ask for Input Monitoring for the default Shift gestures.
+Accessibility access lets Eaty inspect selections and focused inputs and paste content. Screen Recording access enables screenshot capture. macOS may also ask for Input Monitoring for the default Shift gestures.
 
-Stash keeps its data in `~/Library/Application Support/Stash/`. The local SQLite file `history.sqlite3` stores the current document and a history of saved changes. Stash imports any existing `stash.json` as the starting baseline on first launch with history. It continues to export the current document to `stash.json` and `stash.md`, and keeps screenshot PNGs in `shots/` for historical records.
+Eaty retains the original bundle identifier `com.stash.app` and keeps its data in `~/Library/Application Support/Stash/`. The local SQLite file `history.sqlite3` stores the current document and a history of saved changes. Eaty imports any existing `stash.json` as the starting baseline on first launch with history. It continues to export the current document to `stash.json` and `stash.md`, and keeps screenshot PNGs in `shots/` for historical records.
 
 For local analysis, use SQLite in read-only mode:
 

@@ -147,7 +147,7 @@ struct HistoryTests {
         try withDatabase(in: directory) { db in
             let actions = try values(db, "SELECT action FROM change_events ORDER BY id")
             let changeCount = try values(db, "SELECT count(*) FROM item_changes")
-            #expect(actions == ["Added to Stash"])
+            #expect(actions == ["Added to Eaty"])
             #expect(changeCount == ["1"])
         }
     }

@@ -25,7 +25,6 @@ struct ContentView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var fadingNotes: Set<UUID> = []
     @State private var isComposerFocused: Bool = false
     @State private var composerHeight: CGFloat = 20
@@ -46,9 +45,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            if !reduceTransparency { QueueBackdrop().allowsHitTesting(false) }
-            (colorScheme == .dark ? Color(white: 0.117) : Color(red: 0.934, green: 0.94, blue: 0.956))
-                .opacity(reduceTransparency ? 1 : 0.86)
+            EatyInk.page(colorScheme)
 
             VStack(spacing: 0) {
                 pageTabs
@@ -124,13 +121,10 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(
-                    colorScheme == .dark
-                        ? Color.white.opacity(0.14)
-                        : Color.black.opacity(0.1),
-                    lineWidth: 0.75
-                )
+                .strokeBorder(EatyInk.ink.opacity(0.35), lineWidth: 0.85)
+                .allowsHitTesting(false)
         )
+        .tint(EatyInk.ink)
     }
 
     // MARK: - Stash and Shelf Pages
@@ -256,13 +250,8 @@ struct ContentView: View {
     private func shelfPage(width: CGFloat) -> some View {
         VStack(spacing: 0) {
             if store.visibleTodos.isEmpty {
-                Text("Shelf is empty")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 40)
+                emptyShelf
                     .offset(x: store.panelPage == .shelf || reduceMotion ? 0 : width)
-                Spacer(minLength: 0)
             } else {
                 ScrollViewReader { todoProxy in
                     QueueScrollView(focus: store.editingTodoID ?? store.keyboardFocusedTodoID) {
@@ -330,12 +319,10 @@ struct ContentView: View {
     }
 
     private var pageTabs: some View {
-        HStack(spacing: 0) {
-            pageTab("Stash", page: .stash)
+        HStack(spacing: 16) {
+            pageTab("Eaty", page: .stash)
             pageTab("Shelf", page: .shelf)
-        }
-        .frame(maxWidth: .infinity)
-        .overlay(alignment: .trailing) {
+            Spacer(minLength: 0)
             if store.panelPage == .stash && store.editingNoteID == nil {
                 Button {
                     onRequestPanelFocus()
@@ -358,9 +345,10 @@ struct ContentView: View {
                     .padding(.trailing, 4)
             }
         }
-        .padding(.horizontal, QueueLayout.horizontalInset)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
+        .padding(.leading, 18)
+        .padding(.trailing, 14)
+        .padding(.top, 13)
+        .padding(.bottom, 7)
     }
 
     private func pageTab(_ title: String, page: StashStore.PanelPage) -> some View {
@@ -369,12 +357,24 @@ struct ContentView: View {
             onRequestPanelFocus()
             store.showPage(page)
         } label: {
-            Text(title)
-                .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? Color.primary : .secondary)
-                .padding(.horizontal, 11)
-                .frame(height: 28)
-                .contentShape(Rectangle())
+            HStack(spacing: 7) {
+                if page == .stash {
+                    EatyMark()
+                        .frame(width: 30, height: 30)
+                }
+                Text(title)
+                    .font(EatyInk.heading)
+                    .foregroundStyle(isSelected ? EatyInk.ink : EatyInk.ink.opacity(0.5))
+                    .overlay(alignment: .bottom) {
+                        if isSelected {
+                            PenUnderline().fill(EatyInk.ink)
+                                .frame(height: 4)
+                                .offset(y: 5)
+                        }
+                    }
+            }
+            .frame(height: 34)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -385,8 +385,8 @@ struct ContentView: View {
         let separateSelection = store.hasExtendedSelection
         let quantity = separateSelection ? " 1" : ""
         let action = store.pasteTargetName.map { "Paste\(quantity) to \($0)" } ?? "Copy\(quantity) & keep"
-        let detail = store.pasteTargetName.map { "Paste the focused card to \($0) and remove it from Stash" }
-            ?? "Copy the focused card and keep it in Stash"
+        let detail = store.pasteTargetName.map { "Paste the focused card to \($0) and remove it from Eaty" }
+            ?? "Copy the focused card and keep it in Eaty"
 
         return HStack(spacing: 12) {
             Button { onInsertNote(focus) } label: {
@@ -448,7 +448,7 @@ struct ContentView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(store.actionPaletteHeaderTitle)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.custom("IowanOldStyle-Bold", size: 14))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
                     .padding(.top, 3)
@@ -487,8 +487,8 @@ struct ContentView: View {
                                     .frame(height: 26)
                                     .background {
                                         if isHighlighted {
-                                            RoundedRectangle(cornerRadius: 5)
-                                                .fill(Color.accentColor.opacity(0.16))
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .fill(EatyInk.ink.opacity(0.12))
                                         }
                                     }
                                     .contentShape(Rectangle())
@@ -504,12 +504,13 @@ struct ContentView: View {
             }
             .padding(6)
             .frame(width: removed == nil ? 224 : 264, alignment: .leading)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
+            .background(QueueLayout.surface(colorScheme), in: RoundedRectangle(cornerRadius: 14))
             .overlay {
-                RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.13), lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: 14).strokeBorder(EatyInk.ink, lineWidth: 1.25)
                     .allowsHitTesting(false)
             }
-            .shadow(color: Color.black.opacity(0.22), radius: 12, y: 5)
+            .compositingGroup()
+            .shadow(color: EatyInk.ink, radius: 0, x: 1, y: 2)
             .padding(.trailing, 12)
             .padding(.bottom, (store.panelPage == .stash ? composerHeight : todoComposerHeight) + 34)
         }
@@ -526,11 +527,12 @@ struct ContentView: View {
         onFocus: @escaping () -> Void,
         onSubmit: @escaping () -> Void
     ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
+        let active = isFocused.wrappedValue
         return HStack(alignment: .top, spacing: 9) {
             Image(systemName: "plus")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .foregroundStyle(active ? EatyInk.ink : .secondary)
                 .frame(width: 15, height: 15)
                 .padding(.top, 2.5)
                 .accessibilityHidden(true)
@@ -547,18 +549,11 @@ struct ContentView: View {
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 9.5)
-        .background(QueueLayout.surface(colorScheme), in: shape)
+        .background(active ? EatyInk.page(colorScheme) : EatyInk.ink.opacity(0.055), in: shape)
         .overlay {
-            if isFocused.wrappedValue {
-                shape.strokeBorder(Color.accentColor.opacity(0.85), lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
+            shape.strokeBorder(EatyInk.ink.opacity(active ? 1 : 0.18), lineWidth: active ? 1.6 : 1)
+                .allowsHitTesting(false)
         }
-        .shadow(
-            color: isFocused.wrappedValue ? Color.accentColor.opacity(0.16) : .clear,
-            radius: 3,
-            y: 0
-        )
         .simultaneousGesture(TapGesture().onEnded {
             store.clearSelection()
             store.closeActionPalette()
@@ -571,17 +566,50 @@ struct ContentView: View {
     }
 
     private var emptyState: some View {
-        VStack(spacing: 4) {
-            Text("Stash is empty")
-                .font(.system(size: 12.5, weight: .medium))
+        VStack(spacing: 10) {
+            EatyMark(note: 0)
+                .rotationEffect(.degrees(-7))
+                .frame(width: 73, height: 73)
+                .overlay(alignment: .topTrailing) {
+                    Path { p in
+                        p.move(to: CGPoint(x: 1, y: 8))
+                        p.addLine(to: CGPoint(x: 4, y: 1))
+                        p.move(to: CGPoint(x: 6, y: 12))
+                        p.addLine(to: CGPoint(x: 15, y: 5))
+                        p.move(to: CGPoint(x: 9, y: 17))
+                        p.addLine(to: CGPoint(x: 16, y: 16))
+                    }
+                    .stroke(style: .init(lineWidth: 2.7, lineCap: .round))
+                    .frame(width: 18, height: 18)
+                    .offset(x: 17, y: -6)
+                    .accessibilityHidden(true)
+                }
+            Text("Just Shift It.")
+                .font(.custom("IowanOldStyle-BlackItalic", size: 25))
+            CaptureKeys(label: captureShortcutLabel())
+                .padding(.top, 6)
+            Text("Capture a selection, draft, or screenshot.")
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-            Text("\(captureShortcutLabel()) 捕获选中文本 / 草稿 / 截图")
-                .font(.system(size: 11.5))
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .containerRelativeFrame(.vertical) { length, _ in max(length - 24, 192) }
+    }
+
+    private var emptyShelf: some View {
+        VStack(spacing: 9) {
+            EatyMark(note: 0, blink: 1)
+                .rotationEffect(.degrees(8))
+                .frame(width: 59, height: 59)
+            Text("Shelf is empty")
+                .font(EatyInk.heading)
+            Text("Keep tasks here for later.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 36)
+        .frame(maxHeight: .infinity)
     }
 
     private func animateCompletion(_ id: UUID, updatedAt: Date) {
@@ -695,24 +723,9 @@ private struct NoteCardView: View {
             Button {
                 onSelect(NSApp.currentEvent?.modifierFlags ?? [])
             } label: {
-                let isChecked = isSelected || isCompleting
-                Group {
-                    if let number = selectionNumber {
-                        Text(String(number))
-                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                            .minimumScaleFactor(0.5)
-                            .lineLimit(1)
-                            .foregroundStyle(.white)
-                            .frame(width: 15, height: 15)
-                            .background(Color.accentColor, in: Circle())
-                    } else {
-                        Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(isChecked ? Color.accentColor : Color.primary.opacity(0.28))
-                    }
-                }
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
+                InkCheck(checked: isSelected || isCompleting, number: selectionNumber)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isSelected ? "Deselect card" : "Select card")
@@ -749,7 +762,7 @@ private struct NoteCardView: View {
             if isEditing {
                 TextField("", text: $editDraft, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13.5, design: .rounded))
                     .lineSpacing(2.5)
                     .focused($inlineFocused)
                     .onSubmit {
@@ -765,7 +778,7 @@ private struct NoteCardView: View {
                 VStack(alignment: .leading, spacing: 7) {
                     if !note.content.isEmpty {
                         let text = Text(queueTypography(note.content))
-                            .font(.system(size: 13))
+                            .font(.system(size: 13.5, design: .rounded))
                             .monospacedDigit()
                             .lineSpacing(2.5)
                         text
@@ -810,6 +823,7 @@ private struct NoteCardView: View {
 }
 
 private struct CardPreview: View {
+    @Environment(\.colorScheme) private var scheme
     let note: StashNote
     let imageURL: URL?
     let order: [UUID]
@@ -823,7 +837,7 @@ private struct CardPreview: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close preview")
-                Text("Preview").fontWeight(.semibold)
+                Text("Preview").font(.custom("IowanOldStyle-Bold", size: 16))
                 if order.count > 1, let index = order.firstIndex(of: note.id) {
                     Text("↑ ↓  \(index + 1)/\(order.count)")
                         .monospacedDigit()
@@ -856,31 +870,19 @@ private struct CardPreview: View {
             }
             .id(note.id)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(EatyInk.page(scheme))
     }
 }
 
 private struct CompletionButton: View {
     let isDone: Bool
-    let size: CGFloat
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ZStack {
-                Circle()
-                    .stroke(Color.secondary.opacity(0.65), lineWidth: 1.2)
-                Circle()
-                    .fill(Color.secondary.opacity(0.7))
-                    .opacity(isDone ? 1 : 0)
-                Image(systemName: "checkmark")
-                    .font(.system(size: size == 16 ? 9 : 8, weight: .bold))
-                    .foregroundStyle(.white)
-                    .opacity(isDone ? 1 : 0)
-            }
-            .frame(width: size, height: size)
-            .contentShape(Circle().inset(by: -4))
-            .animation(.easeOut(duration: 0.15), value: isDone)
+            InkCheck(checked: isDone)
+                .contentShape(Circle().inset(by: -4))
+                .animation(.easeOut(duration: 0.15), value: isDone)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isDone ? "Mark as undone" : "Mark as done")
@@ -907,12 +909,12 @@ private struct TodoRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            CompletionButton(isDone: todo.isDone, size: 16, action: onToggleDone)
+            CompletionButton(isDone: todo.isDone, action: onToggleDone)
 
             if isEditing {
                 TextField("", text: $editDraft, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13.5, design: .rounded))
                     .lineSpacing(2.5)
                     .focused($inlineFocused)
                     .onSubmit {
@@ -926,7 +928,7 @@ private struct TodoRowView: View {
                     }
             } else {
                 Text(queueTypography(todo.title))
-                    .font(.system(size: 13))
+                    .font(.system(size: 13.5, design: .rounded))
                     .lineSpacing(2.5)
                     .foregroundStyle(todo.isDone ? .secondary : .primary)
                     .strikethrough(todo.isDone, color: .secondary)
@@ -940,7 +942,7 @@ private struct TodoRowView: View {
         }
         .modifier(QueueCardSurface(id: todo.id))
         .contextMenu {
-            Button("Move to Stash") { onMoveToStash() }
+            Button("Move to Eaty") { onMoveToStash() }
             Button("Copy") { onCopy() }
             Divider()
             Button(todo.isDone ? "Mark as Undone" : "Mark as Done") {

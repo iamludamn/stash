@@ -272,8 +272,8 @@ final class StashStore {
         document.todos.removeAll { $0.id == todoID }
         document.notes.append(StashNote(content: todo.title, isDone: false, sourceApp: "Shelf"))
 
-        guard saveUndoableChange(from: snapshot, action: "Moved to Stash") else {
-            flashStatus("Failed to move to Stash")
+        guard saveUndoableChange(from: snapshot, action: "Moved to Eaty") else {
+            flashStatus("Failed to move to Eaty")
             return false
         }
         if editingTodoID == todoID { editingTodoID = nil }
@@ -299,7 +299,7 @@ final class StashStore {
     func appendNote(content: String, imagePath: String? = nil, sourceApp: String?) -> StashNote? {
         let note = StashNote(content: content, imagePath: imagePath, sourceApp: sourceApp)
         document.notes.append(note)
-        guard save(action: imagePath == nil ? "Added to Stash" : "Captured screenshot") else {
+        guard save(action: imagePath == nil ? "Added to Eaty" : "Captured screenshot") else {
             document.notes.removeAll { $0.id == note.id }
             return nil
         }
@@ -668,7 +668,7 @@ final class StashStore {
                     title: todo.isDone ? "Mark as Undone" : "Mark as Done",
                     systemImage: "checkmark.circle"
                 ),
-                StashActionItem(id: "todo.moveToStash", title: "Move to Stash", systemImage: "tray.and.arrow.down"),
+                StashActionItem(id: "todo.moveToStash", title: "Move to Eaty", systemImage: "tray.and.arrow.down"),
                 StashActionItem(id: "todo.copy", title: "Copy", systemImage: "doc.on.doc"),
                 StashActionItem(id: "todo.edit", title: "Edit", systemImage: "pencil"),
                 StashActionItem(id: "todo.delete", title: "Delete", systemImage: "trash", isDestructive: true)
@@ -679,7 +679,7 @@ final class StashStore {
         var items: [StashActionItem] = [
             StashActionItem(
                 id: "panel.toggleTodo",
-                title: panelPage == .shelf ? "Back to Stash" : "Open Shelf",
+                title: panelPage == .shelf ? "Back to Eaty" : "Open Shelf",
                 systemImage: "tray.full"
             ),
             StashActionItem(id: "panel.newTodo", title: "Add to Shelf", systemImage: "plus.circle")

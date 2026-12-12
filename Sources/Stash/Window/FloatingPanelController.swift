@@ -183,29 +183,9 @@ final class FloatingPanelController {
         panel.level = enabled ? .floating : .normal
     }
 
-    func showCapturedHUD(text: String = "Captured", pastedAndRemoved: Bool = false) {
+    func showCapturedHUD(text: String, event: CaptureHUD.Event = .message) {
         hudHideTask?.cancel()
-
-        let hudView = HStack(spacing: 6) {
-            if pastedAndRemoved {
-                PasteConfirmation()
-            }
-            Text(text)
-        }
-        .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.black.opacity(0.88))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
-                )
-        )
-        .padding(8)
-
+        let hudView = CaptureHUD(text: text, event: event)
         let hosting = NSHostingView(rootView: hudView)
         let fitting = hosting.fittingSize
 
@@ -285,23 +265,6 @@ final class FloatingPanelController {
 }
 
 // The panel must already be hidden when the external app receives the paste.
-// Animate only the confirmed result in the nonactivating HUD.
-private struct PasteConfirmation: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let reduced = reduceMotion
-        Image(systemName: "checkmark")
-            .keyframeAnimator(initialValue: CGFloat.zero, repeating: false) { mark, t in
-                mark.offset(y: reduced ? 0 : -7 * (1 - t))
-                    .opacity(reduced ? 1 : t)
-            } keyframes: { _ in
-                SpringKeyframe(1, duration: 0.28, spring: .snappy)
-            }
-            .accessibilityHidden(true)
-    }
-}
-
 struct HorizontalPageSwipe {
     private var x: CGFloat = 0
     private var y: CGFloat = 0

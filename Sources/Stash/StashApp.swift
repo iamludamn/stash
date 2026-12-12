@@ -540,7 +540,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                     caption: trimmedCaption,
                     sourceApp: self.bridge.lastExternalApp?.localizedName
                 ) != nil
-                self.panelController.showCapturedHUD(text: saved ? "Captured" : "Save failed")
+                self.panelController.showCapturedHUD(text: saved ? "Captured" : "Save failed",
+                                                       event: saved ? .capture : .message)
                 return saved
             }
         }
@@ -581,16 +582,17 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             case .captured(let result):
                 switch result.kind {
                 case .selection:
-                    self.panelController.showCapturedHUD(text: "Captured")
+                    self.panelController.showCapturedHUD(text: "Captured", event: .capture)
                 case .inputDraft(let cleared):
-                    self.panelController.showCapturedHUD(text: cleared ? "Stashed & cleared" : "Stashed draft")
+                    self.panelController.showCapturedHUD(text: cleared ? "Saved & cleared" : "Draft saved",
+                                                           event: .capture)
                 }
             case .saveFailed:
                 self.panelController.showCapturedHUD(text: "Save failed — draft kept")
             case .triggerScreenshot:
                 self.captureFullScreenAndAnnotate()
             case .missingAccessibilityPermission:
-                self.panelController.showCapturedHUD(text: "请先在辅助功能中删掉旧 Stash 后重新勾选")
+                self.panelController.showCapturedHUD(text: "请先在辅助功能中删掉旧 Eaty 后重新勾选")
                 if !self.didPromptAccessibility {
                     self.didPromptAccessibility = true
                     GlobalHotkeyManager.requestAccessibilityPrompt()
@@ -619,9 +621,9 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             switch outcome {
             case .inserted(let name):
                 if self.store.deleteNotes(payload.ids, action: "Inserted") {
-                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Removed from Stash", pastedAndRemoved: true)
+                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Removed from Eaty", event: .paste)
                 } else {
-                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Kept in Stash")
+                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Kept in Eaty")
                 }
             case .copiedWithoutInput:
                 self.panelController.showWithoutStealingFocus()
@@ -662,11 +664,9 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = Bundle.main.url(forResource: "StashTemplate", withExtension: "svg")
-                .flatMap { NSImage(contentsOf: $0) }
-                ?? NSImage(systemSymbolName: "square.stack.fill", accessibilityDescription: "Stash")
+            button.image = NSImage.eatyTemplate()
+                ?? NSImage(systemSymbolName: "square.stack.fill", accessibilityDescription: "Eaty")
             button.image?.isTemplate = true
-            button.image?.accessibilityDescription = "Stash"
             button.action = #selector(statusItemClicked(_:))
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -678,7 +678,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         bridge.snapshotExternalTargetIfExternal()
         if let event = NSApp.currentEvent, event.type == .rightMouseUp {
             let menu = NSMenu()
-            menu.addItem(withTitle: "Show / Hide Stash", action: #selector(togglePanelAction), keyEquivalent: "")
+            menu.addItem(withTitle: "Show / Hide Eaty", action: #selector(togglePanelAction), keyEquivalent: "")
             menu.addItem(withTitle: "Smart Capture (\(hotkeyManager.shortcutLabel(for: .smartCapture)))",
                          action: #selector(captureNowAction), keyEquivalent: "")
             menu.addItem(.separator())
@@ -689,7 +689,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             let settings = menu.addItem(withTitle: "Settings…", action: #selector(showSettingsAction), keyEquivalent: ",")
             settings.target = self
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Quit Stash", action: #selector(quitAction), keyEquivalent: "")
+            menu.addItem(withTitle: "Quit Eaty", action: #selector(quitAction), keyEquivalent: "")
             statusItem?.menu = menu
             statusItem?.button?.performClick(nil)
             statusItem?.menu = nil

@@ -38,9 +38,14 @@ struct ComposerTextView: NSViewRepresentable {
         textView.importsGraphics = false
         textView.allowsUndo = true
         textView.drawsBackground = false
-        textView.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        let font = NSFont.systemFont(ofSize: 13.5)
+        if let descriptor = font.fontDescriptor.withDesign(.rounded) {
+            textView.font = NSFont(descriptor: descriptor, size: font.pointSize) ?? font
+        } else {
+            textView.font = font
+        }
         textView.textColor = NSColor.labelColor
-        textView.insertionPointColor = NSColor.controlAccentColor
+        textView.insertionPointColor = NSColor.labelColor
         textView.textContainerInset = NSSize(width: 0, height: 1)
         textView.textContainer?.lineFragmentPadding = 0
         textView.isVerticallyResizable = true
@@ -168,7 +173,7 @@ final class SubmittingTextView: NSTextView {
         if string.isEmpty && !placeholderText.isEmpty {
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font ?? NSFont.systemFont(ofSize: 13),
-                .foregroundColor: NSColor.placeholderTextColor
+                .foregroundColor: NSColor.secondaryLabelColor
             ]
             let inset = textContainerInset
             let rect = NSRect(

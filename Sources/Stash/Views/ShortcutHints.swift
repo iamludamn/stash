@@ -28,7 +28,7 @@ struct ShortcutHints: View {
                 } else {
                     listHints
                 }
-                row(store.panelPage == .stash ? "Go to Shelf" : "Go to Stash",
+                row(store.panelPage == .stash ? "Go to Shelf" : "Go to Eaty",
                     store.panelPage == .stash ? "⌘2" : "⌘1")
                 row("Actions", "⌘K")
             }
@@ -37,7 +37,9 @@ struct ShortcutHints: View {
         .padding(.vertical, 10)
         .frame(width: 234)
         .background(QueueLayout.surface(scheme), in: QueueLayout.rowShape)
-        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.16), radius: 14, y: 5)
+        .overlay { QueueLayout.rowShape.strokeBorder(EatyInk.ink, lineWidth: 1.25) }
+        .compositingGroup()
+        .shadow(color: EatyInk.ink, radius: 0, x: 1, y: 2)
         .allowsHitTesting(false)
     }
 

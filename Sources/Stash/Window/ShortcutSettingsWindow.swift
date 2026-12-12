@@ -7,16 +7,20 @@ final class ShortcutSettingsWindow: NSWindow {
 
     init(hotkeys: GlobalHotkeyManager) {
         self.hotkeys = hotkeys
+        let size = NSSize(width: 480, height: 224)
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 224),
+            contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
-        title = "Stash Settings"
+        title = "Eaty Settings"
         level = .floating
         isReleasedWhenClosed = false
-        contentViewController = NSHostingController(rootView: ShortcutSettingsView(hotkeys: hotkeys))
+        let controller = NSHostingController(rootView: ShortcutSettingsView(hotkeys: hotkeys))
+        controller.sizingOptions = []
+        contentViewController = controller
+        setContentSize(size)
         center()
     }
 
@@ -42,6 +46,7 @@ final class ShortcutSettingsWindow: NSWindow {
 
 private struct ShortcutSettingsView: View {
     let hotkeys: GlobalHotkeyManager
+    @Environment(\.colorScheme) private var scheme
 
     private var helpText: String {
         if let message = hotkeys.settingsMessage { return message }
@@ -53,8 +58,10 @@ private struct ShortcutSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Keyboard Shortcuts")
-                .font(.headline)
+            HStack(spacing: 9) {
+                EatyMark().frame(width: 31, height: 31)
+                Text("Keyboard Shortcuts").font(EatyInk.heading)
+            }
 
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
                 ForEach(HotkeyAction.allCases) { action in
@@ -85,7 +92,9 @@ private struct ShortcutSettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
+        .tint(EatyInk.ink)
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(EatyInk.page(scheme))
     }
 }

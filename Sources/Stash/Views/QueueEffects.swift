@@ -13,18 +13,6 @@ struct CardBounds<Kind>: PreferenceKey {
     }
 }
 
-struct QueueBackdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.blendingMode = .behindWindow
-        view.material = .popover
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-}
-
 struct QueueScrollView<Content: View>: View {
     let focus: UUID?
     @ViewBuilder let content: () -> Content
@@ -86,18 +74,18 @@ private struct FocusSurface: View {
         let dark = scheme == .dark
         shape.fill(QueueLayout.surface(scheme))
             .overlay {
-                if contrast == .increased {
-                    shape.strokeBorder(Color.primary, lineWidth: 1.5)
-                } else if !reduceMotion, let pointer {
+                if contrast != .increased, !reduceMotion, let pointer {
                     GeometryReader { proxy in
                         let center = UnitPoint(x: pointer.x / max(1, proxy.size.width),
                                                y: pointer.y / max(1, proxy.size.height))
-                        shape.fill(RadialGradient(colors: [dark ? .white.opacity(0.085) : .accentColor.opacity(0.052), .clear],
+                        shape.fill(RadialGradient(colors: [dark ? .white.opacity(0.06) : .black.opacity(0.035), .clear],
                                                   center: center, startRadius: 0, endRadius: 128))
                     }
                 }
             }
-            .shadow(color: .black.opacity(dark ? 0.25 : 0.075), radius: 5, y: 2)
+            .overlay { shape.strokeBorder(EatyInk.ink, lineWidth: contrast == .increased ? 2 : 1.2) }
+            .compositingGroup()
+            .shadow(color: EatyInk.ink, radius: 0, x: 0.75, y: 1.75)
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let point): pointer = point
@@ -129,7 +117,7 @@ struct CopyFlight: View {
                 let spread = CGFloat(index) - CGFloat(visible.count - 1) / 2
                 let rect = entry.1
                 HStack(spacing: 3) {
-                    Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+                    Circle().fill(EatyInk.ink).frame(width: 5, height: 5)
                     VStack(alignment: .leading, spacing: 2) {
                         Capsule().frame(width: 13, height: 1.5)
                         Capsule().frame(width: 8, height: 1.5)

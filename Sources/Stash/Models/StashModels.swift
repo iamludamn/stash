@@ -115,7 +115,7 @@ enum MarkdownHelper {
         }
 
         if !document.notes.isEmpty {
-            var noteLines: [String] = document.todos.isEmpty ? [] : ["## Stash"]
+            var noteLines: [String] = document.todos.isEmpty ? [] : ["## Eaty"]
             for note in document.notes {
                 let box = note.isDone ? "[x]" : "[ ]"
                 let flattened = note.content

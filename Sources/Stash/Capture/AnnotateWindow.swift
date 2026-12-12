@@ -412,7 +412,7 @@ final class AnnotatePlaceholderTextView: NSTextView {
         override func hitTest(_ p: NSPoint) -> NSView? { nil }
     }
 
-    private let hint = PassThroughLabel(labelWithString: "写点说明，随截图一起存入 Stash…")
+    private let hint = PassThroughLabel(labelWithString: "写点说明，随截图一起存入 Eaty…")
     override var string: String { didSet { syncHint() } }
 
     override func didChangeText() {
@@ -445,24 +445,30 @@ final class AnnotatePlaceholderTextView: NSTextView {
     }
 }
 
-// MARK: - Liquid Glass Helper (macOS 26 NSGlassEffectView with NSVisualEffectView fallback)
+// MARK: - Annotation controls
+
+private final class AnnotationPaper: NSView {
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+        layer?.borderColor = NSColor.labelColor.cgColor
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
 
 enum AnnotateUI {
     @MainActor
-    static func glass(_ content: NSView, radius: CGFloat, tint: NSColor? = nil) -> NSView {
-        if #available(macOS 26, *) {
-            let g = NSGlassEffectView()
-            g.cornerRadius = radius
-            g.tintColor = tint
-            g.contentView = content
-            return g
-        }
-        let v = NSVisualEffectView()
-        v.material = .hudWindow
-        v.blendingMode = .withinWindow
-        v.state = .active
+    static func paper(_ content: NSView, radius: CGFloat) -> NSView {
+        let v = AnnotationPaper()
         v.wantsLayer = true
         v.layer?.cornerRadius = radius
+        v.layer?.cornerCurve = .continuous
+        v.layer?.borderWidth = 1.3
         v.layer?.masksToBounds = true
         content.translatesAutoresizingMaskIntoConstraints = false
         v.addSubview(content)
@@ -486,7 +492,7 @@ enum AnnotateUI {
     }
 }
 
-// MARK: - Standalone Stash Annotation Window Controller
+// MARK: - Standalone annotation window
 
 @MainActor
 final class AnnotateWindowController: NSObject, NSWindowDelegate {
@@ -495,7 +501,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
     let note = AnnotatePlaceholderTextView()
     private let hintLabel = NSTextField(labelWithString: "")
     private let copyBtn = NSButton(title: "复制图片", target: nil, action: nil)
-    private let stashBtn = NSButton(title: "放入 Stash", target: nil, action: nil)
+    private let stashBtn = NSButton(title: "存入 Eaty", target: nil, action: nil)
     private let targetScreen: NSScreen?
     private var keyMonitor: Any?
 
@@ -639,8 +645,8 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         segBox.frame = NSRect(x: 0, y: 0, width: wA, height: barH)
         actBox.frame = NSRect(x: 0, y: 0, width: wB, height: barH)
 
-        let pillA = AnnotateUI.glass(segBox, radius: barH / 2)
-        let pillB = AnnotateUI.glass(actBox, radius: barH / 2)
+        let pillA = AnnotateUI.paper(segBox, radius: barH / 2)
+        let pillB = AnnotateUI.paper(actBox, radius: barH / 2)
         let gap: CGFloat = 10
         let holder = NSView(frame: NSRect(x: 0, y: 0, width: wA + gap + wB, height: barH))
         pillA.frame = NSRect(x: 0, y: 0, width: wA, height: barH)
@@ -648,20 +654,10 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         holder.addSubview(pillA)
         holder.addSubview(pillB)
 
-        let outer: NSView
-        if #available(macOS 26, *) {
-            let c = NSGlassEffectContainerView()
-            c.spacing = 24
-            c.contentView = holder
-            outer = c
-        } else {
-            outer = holder
-        }
-
-        outer.translatesAutoresizingMaskIntoConstraints = false
-        outer.widthAnchor.constraint(equalToConstant: holder.frame.width).isActive = true
-        outer.heightAnchor.constraint(equalToConstant: barH).isActive = true
-        return outer
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        holder.widthAnchor.constraint(equalToConstant: wA + gap + wB).isActive = true
+        holder.heightAnchor.constraint(equalToConstant: barH).isActive = true
+        return holder
     }
 
     private func buildPanel(height: CGFloat) -> NSView {
@@ -670,6 +666,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         note.isAutomaticQuoteSubstitutionEnabled = false
         note.drawsBackground = false
         note.textColor = .labelColor
+        note.insertionPointColor = .labelColor
         note.textContainerInset = NSSize(width: 2, height: 2)
         note.isVerticallyResizable = true
         note.isHorizontallyResizable = false
@@ -688,7 +685,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         hair.boxType = .separator
         hair.translatesAutoresizingMaskIntoConstraints = false
 
-        hintLabel.stringValue = "Esc 取消 · ⌘↵ 放入 Stash"
+        hintLabel.stringValue = "Esc 取消 · ⌘↵ 存入 Eaty"
         hintLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
         hintLabel.textColor = .secondaryLabelColor
         hintLabel.lineBreakMode = .byTruncatingTail
@@ -711,17 +708,16 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         stashBtn.action = #selector(saveToStash)
         stashBtn.keyEquivalent = "\r"
         stashBtn.keyEquivalentModifierMask = .command
-        stashBtn.image = AnnotateUI.symbol("tray.and.arrow.down.fill", 13)
+        stashBtn.image = NSImage.eatyTemplate() ?? AnnotateUI.symbol("tray.and.arrow.down.fill", 13)
         stashBtn.imagePosition = .imageLeading
-        stashBtn.toolTip = "放入 Stash 输入框  ⌘↵"
+        stashBtn.toolTip = "存入 Eaty  ⌘↵"
+        stashBtn.bezelColor = .labelColor
         if #available(macOS 26, *) {
             stashBtn.bezelStyle = .glass
             stashBtn.borderShape = .capsule
             stashBtn.tintProminence = .primary
-            stashBtn.bezelColor = .controlAccentColor
         } else {
             stashBtn.bezelStyle = .rounded
-            stashBtn.bezelColor = .controlAccentColor
         }
         stashBtn.controlSize = .large
         stashBtn.translatesAutoresizingMaskIntoConstraints = false
@@ -781,7 +777,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
             toolbar.topAnchor.constraint(equalTo: root.topAnchor, constant: toolbarTop)
         ])
 
-        let panel = AnnotateUI.glass(buildPanel(height: panelH), radius: 24)
+        let panel = AnnotateUI.paper(buildPanel(height: panelH), radius: 24)
         panel.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(panel)
 
@@ -804,7 +800,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         let h = min(max(fitH + topInset + bottomInset, 620), vis.height * 0.9)
 
         window.setContentSize(NSSize(width: w, height: h))
-        window.title = "Stash — 截图批注"
+        window.title = "Eaty — 截图批注"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.contentMinSize = NSSize(width: 720, height: 500)

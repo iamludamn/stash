@@ -14,7 +14,7 @@ enum HotkeyAction: UInt32, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .smartCapture: "Smart Capture"
-        case .togglePanel: "Show / Hide Stash"
+        case .togglePanel: "Show / Hide Eaty"
         }
     }
 
