@@ -18,7 +18,7 @@ struct ContentView: View {
     var onRequestPanelFocus: () -> Void
     var onInsertNote: (UUID) -> Void
     var onExecuteActionItem: (String) -> Void
-    var borderStyle: PanelBorder.Style = .hairline
+    var borderStyle: PanelBorder.Style = .ink
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
