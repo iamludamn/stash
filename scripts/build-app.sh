@@ -18,9 +18,26 @@ if [[ ! -f "$BIN_PATH" ]]; then
   exit 1
 fi
 
+# Keep the app bundle and README on the same vector artwork.
+ICON_DIR="$(mktemp -d)"
+trap 'rm -rf "$ICON_DIR"' EXIT
+ICONSET="$ICON_DIR/$APP_NAME.iconset"
+mkdir "$ICONSET"
+for size in 16 32 128 256 512; do
+  for scale in 1 2; do
+    suffix=""
+    if [[ "$scale" == 2 ]]; then suffix="@2x"; fi
+    pixels=$((size * scale))
+    sips -s format png -z "$pixels" "$pixels" assets/icon.svg \
+      --out "$ICONSET/icon_${size}x${size}${suffix}.png" >/dev/null
+  done
+done
+iconutil -c icns "$ICONSET" -o "$ICON_DIR/$APP_NAME.icns"
+
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
+cp "$ICON_DIR/$APP_NAME.icns" assets/StashTemplate.svg "$APP_BUNDLE/Contents/Resources/"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
@@ -33,6 +50,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <string>en</string>
     <key>CFBundleExecutable</key>
     <string>Stash</string>
+    <key>CFBundleIconFile</key>
+    <string>Stash.icns</string>
     <key>CFBundleIdentifier</key>
     <string>com.stash.app</string>
     <key>CFBundleInfoDictionaryVersion</key>

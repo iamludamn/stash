@@ -662,8 +662,11 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "square.stack.fill", accessibilityDescription: "Stash")
+            button.image = Bundle.main.url(forResource: "StashTemplate", withExtension: "svg")
+                .flatMap { NSImage(contentsOf: $0) }
+                ?? NSImage(systemSymbolName: "square.stack.fill", accessibilityDescription: "Stash")
             button.image?.isTemplate = true
+            button.image?.accessibilityDescription = "Stash"
             button.action = #selector(statusItemClicked(_:))
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
