@@ -12,7 +12,6 @@ private enum StashScrollTarget {
 
 struct ContentView: View {
     @Bindable var store: StashStore
-    var targetAppNameProvider: () -> String
     var captureShortcutLabel: () -> String
     var onRequestTypingFocus: () -> Void
     var onRequestPanelFocus: () -> Void
@@ -62,8 +61,12 @@ struct ContentView: View {
                 }
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: store.panelPage)
             }
+            .allowsHitTesting(store.previewNoteID == nil)
+            .accessibilityHidden(store.previewNoteID != nil)
 
-            if store.isActionPaletteOpen {
+            if let id = store.previewNoteID, let note = store.note(for: id) {
+                CardPreview(note: note, imageURL: store.imageURL(for: note), onClose: store.closePreview)
+            } else if store.isActionPaletteOpen {
                 actionPaletteOverlay
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .bottom)))
             }
@@ -120,6 +123,10 @@ struct ContentView: View {
                                         store.selectNote(note.id, additive: true, range: flags.contains(.shift))
                                     },
                                     onInsert: { onInsertNote(note.id) },
+                                    onPreview: {
+                                        onRequestPanelFocus()
+                                        store.showPreview(note.id)
+                                    },
                                     onCommitEdit: {
                                         store.updateNote(id: note.id, content: inlineEditDraft)
                                         store.editingNoteID = nil
@@ -157,7 +164,8 @@ struct ContentView: View {
                 .onChange(of: store.stashScrollToEndRequestID, initial: true) { _, _ in
                     proxy.scrollTo(StashScrollTarget.end, anchor: .bottom)
                 }
-                .onChange(of: store.document.notes.count) { _, _ in
+                .onChange(of: store.document.notes.count) { before, after in
+                    guard after > before, store.previewNoteID == nil else { return }
                     if let lastID = store.orderedVisibleNoteIDs.last {
                         withAnimation(.easeOut(duration: 0.18)) {
                             proxy.scrollTo(lastID, anchor: .bottom)
@@ -172,7 +180,11 @@ struct ContentView: View {
                     }
                 }
             }
-            statusMessage
+            if store.statusBanner != nil {
+                statusMessage
+            } else if store.editingNoteID == nil {
+                actionHints
+            }
             composerCard(
                 text: $store.composerText,
                 isFocused: $isComposerFocused,
@@ -280,7 +292,21 @@ struct ContentView: View {
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .trailing) {
-            if store.panelPage == .shelf && store.completedTodoCount > 0 {
+            if store.panelPage == .stash && store.editingNoteID == nil {
+                Button {
+                    onRequestPanelFocus()
+                    store.showRecentlyRemoved()
+                } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Recently Removed")
+                .help("Restore recently removed cards")
+            } else if store.panelPage == .shelf && store.completedTodoCount > 0 {
                 Button("Clear done") { _ = store.clearCompletedTodos() }
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -310,6 +336,55 @@ struct ContentView: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    private var actionHints: some View {
+        let count = store.selectedNoteIDs.count
+        let focus = store.keyboardFocusedNoteID
+        let single = count > 1 || (count == 1 && focus != store.selectedNoteIDs.first)
+        let quantity = single ? " 1" : ""
+        let insert = store.pasteTargetName.map { "Paste\(quantity) to \($0) & remove" } ?? "Copy\(quantity) & keep"
+        return VStack(spacing: 4) {
+            if let focus {
+                HStack {
+                    Button { onInsertNote(focus) } label: {
+                        Text("↩  \(insert)").lineLimit(1).truncationMode(.middle)
+                    }
+                    .help("Focused card only · \(insert)")
+                    Spacer(minLength: 6)
+                    if single {
+                        Text("\(count) selected").fontWeight(.semibold).fixedSize()
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                if let focus {
+                    Button("Space  Preview") { store.showPreview(focus) }
+                    if count > 0 {
+                        Spacer(minLength: 0)
+                        Button(count > 1 ? "⌘C  Copy \(count)" : "⌘C  Copy") {
+                            store.copyNotes(asList: false)
+                        }
+                    }
+                } else if store.isPageHeaderFocused {
+                    Text("↓  Browse    ⇥  Write")
+                } else if !displayedNotes.isEmpty && store.composerText.isEmpty {
+                    Text("↑  Latest card")
+                } else {
+                    Text("↩  Save    ⇧↩  New line")
+                }
+                Spacer(minLength: 0)
+                Button("⌘K  Actions") {
+                    onRequestPanelFocus()
+                    store.toggleActionPalette()
+                }
+            }
+            .foregroundStyle(.primary.opacity(0.78))
+        }
+        .buttonStyle(.plain)
+        .font(.system(size: 11, weight: .medium))
+        .padding(.horizontal, 18)
+        .padding(.bottom, 4)
+    }
+
     @ViewBuilder private var statusMessage: some View {
         if let banner = store.statusBanner {
             Text(banner)
@@ -323,7 +398,8 @@ struct ContentView: View {
     // MARK: - Raycast-Style Contextual ⌘K Action Palette Overlay
 
     private var actionPaletteOverlay: some View {
-        let items = store.currentActionPaletteItems(targetAppName: targetAppNameProvider())
+        let items = store.currentActionPaletteItems(targetAppName: store.pasteTargetName)
+        let removed = store.removedNotes
         let activeIdx = min(max(store.actionPaletteIndex, 0), max(items.count - 1, 0))
 
         return ZStack(alignment: .bottomTrailing) {
@@ -352,9 +428,14 @@ struct ContentView: View {
                                     onExecuteActionItem(item.id)
                                 } label: {
                                     HStack(spacing: 8) {
-                                        Image(systemName: item.systemImage)
-                                            .font(.system(size: 12, weight: .medium))
-                                            .frame(width: 16)
+                                        if let removed, let url = store.imageURL(for: removed[index]),
+                                           let image = NSImage(contentsOf: url) {
+                                            Image(nsImage: image).resizable().scaledToFit().frame(width: 24, height: 22)
+                                        } else {
+                                            Image(systemName: item.systemImage)
+                                                .font(.system(size: 12, weight: .medium))
+                                                .frame(width: 16)
+                                        }
                                         Text(item.title)
                                             .font(.system(size: 12))
                                             .lineLimit(1)
@@ -377,12 +458,12 @@ struct ContentView: View {
                             }
                         }
                     }
-                    .frame(height: min(234, CGFloat(items.count) * 26))
+                    .frame(height: min(208, CGFloat(items.count) * 26))
                     .onChange(of: activeIdx) { _, index in proxy.scrollTo(index) }
                 }
             }
             .padding(6)
-            .frame(width: 212, alignment: .leading)
+            .frame(width: removed == nil ? 224 : 264, alignment: .leading)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11))
             .overlay {
                 RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.13), lineWidth: 0.75)
@@ -390,7 +471,7 @@ struct ContentView: View {
             }
             .shadow(color: Color.black.opacity(0.22), radius: 12, y: 5)
             .padding(.trailing, 12)
-            .padding(.bottom, max(composerHeight, todoComposerHeight) + 34)
+            .padding(.bottom, (store.panelPage == .stash ? composerHeight : todoComposerHeight) + 34)
         }
     }
 
@@ -406,10 +487,12 @@ struct ContentView: View {
         onSubmit: @escaping () -> Void
     ) -> some View {
         HStack(alignment: .top, spacing: 9) {
-            Circle()
-                .stroke(Color.secondary.opacity(0.45), lineWidth: 1.25)
+            Image(systemName: "plus")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.secondary)
                 .frame(width: 15, height: 15)
                 .padding(.top, 2.5)
+                .accessibilityHidden(true)
 
             ComposerTextView(
                 text: text,
@@ -446,9 +529,7 @@ struct ContentView: View {
             y: 0
         )
         .simultaneousGesture(TapGesture().onEnded {
-            store.keyboardFocusedNoteID = nil
-            store.keyboardFocusedTodoID = nil
-            store.isPageHeaderFocused = false
+            store.clearSelection()
             store.closeActionPalette()
             onRequestTypingFocus()
             onFocus()
@@ -520,11 +601,12 @@ private struct QueueCardSurface: ViewModifier {
     let isFocused: Bool
     let isDone: Bool
     var isShelf = false
+    var isSelected = false
 
     @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         let neutral = colorScheme == .dark
             ? Color.white.opacity(isDone ? 0.05 : 0.09)
             : Color.white.opacity(isDone ? 0.55 : 0.88)
@@ -536,7 +618,9 @@ private struct QueueCardSurface: ViewModifier {
             .background {
                 shape.fill(neutral)
                     .overlay {
-                        if isShelf {
+                        if isSelected {
+                            shape.fill(Color.accentColor.opacity(colorScheme == .dark ? 0.19 : 0.09))
+                        } else if isShelf {
                             shape.fill(Color.indigo.opacity(isDone ? 0.04 : 0.08))
                         }
                     }
@@ -562,10 +646,13 @@ private struct NoteCardView: View {
     @Binding var editDraft: String
     let onSelect: (NSEvent.ModifierFlags) -> Void
     let onInsert: () -> Void
+    let onPreview: () -> Void
     let onCommitEdit: () -> Void
     let onCancelEdit: () -> Void
 
     @FocusState private var inlineFocused: Bool
+    @State private var visibleHeight: CGFloat = 0
+    @State private var measuredHeight: CGFloat = 0
 
     private var showsCompletedStyle: Bool { note.isDone && !isCompleting }
 
@@ -583,10 +670,10 @@ private struct NoteCardView: View {
                     }
                 } label: {
                     cardContent
-                        .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Inserts this card into the focused input")
+                .accessibilityHint("Pastes and removes this card, or copies and keeps it if there is no input")
             }
         }
         .overlay(alignment: .topLeading) {
@@ -594,7 +681,7 @@ private struct NoteCardView: View {
                 onSelect(NSApp.currentEvent?.modifierFlags ?? [])
             } label: {
                 let isChecked = isSelected || isCompleting
-                Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(isChecked ? Color.accentColor : Color.secondary)
                     .frame(width: 24, height: 24)
@@ -606,6 +693,22 @@ private struct NoteCardView: View {
             .padding(.leading, 6)
             .padding(.top, 7)
             .disabled(isEditing)
+        }
+        .overlay(alignment: .topLeading) {
+            if !isEditing && (imageURL != nil || measuredHeight > visibleHeight + 1) {
+                Button(action: onPreview) {
+                    Image(systemName: "eye")
+                        .font(.system(size: 12))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Preview (Space)")
+                .accessibilityLabel("Preview card")
+                .padding(.leading, 6)
+                .padding(.top, 32)
+            }
         }
     }
 
@@ -629,15 +732,24 @@ private struct NoteCardView: View {
             } else {
                 VStack(alignment: .leading, spacing: 7) {
                     if !note.content.isEmpty {
-                        Text(MarkdownHelper.attributedString(for: note.content))
+                        let text = Text(MarkdownHelper.attributedString(for: note.content))
                             .font(.system(size: 13))
                             .lineSpacing(2.5)
+                        text
                             .foregroundStyle(showsCompletedStyle ? .secondary : .primary)
                             .strikethrough(showsCompletedStyle, color: .secondary)
                             .lineLimit(isExpanded ? nil : 3)
                             .truncationMode(.tail)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
+                            .background {
+                                // A fourth line detects clipping without laying out a whole long draft.
+                                text.lineLimit(4)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .hidden()
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredHeight = $0 }
+                            }
                     }
 
                     if let imageURL, let nsImage = NSImage(contentsOf: imageURL) {
@@ -653,11 +765,63 @@ private struct NoteCardView: View {
                             .opacity(showsCompletedStyle ? 0.55 : 1)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: imageURL == nil ? nil : 38, alignment: .leading)
             }
         }
         .padding(.leading, 22)
-        .modifier(QueueCardSurface(isFocused: isSelected || isKeyboardFocused, isDone: showsCompletedStyle))
+        .modifier(QueueCardSurface(isFocused: isKeyboardFocused, isDone: showsCompletedStyle, isSelected: isSelected))
+    }
+}
+
+private struct CardPreview: View {
+    let note: StashNote
+    let imageURL: URL?
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button(action: onClose) {
+                    Image(systemName: "chevron.left").frame(width: 22, height: 26)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close preview")
+                Text("Preview").fontWeight(.semibold)
+                Spacer()
+                Text("Space / Esc").foregroundStyle(.secondary)
+            }
+            .font(.system(size: 12))
+            .padding(12)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let imageURL, let image = NSImage(contentsOf: imageURL) {
+                        Image(nsImage: image).resizable().scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                    } else if note.imagePath != nil {
+                        Label("Screenshot unavailable", systemImage: "photo").foregroundStyle(.secondary)
+                    }
+                    if !note.content.isEmpty {
+                        Text(note.content)
+                            .font(.system(size: 15))
+                            .lineSpacing(5)
+                            .textSelection(.enabled)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
+            Divider()
+            HStack {
+                if let source = note.sourceApp { Text(source).lineLimit(1) }
+                Spacer()
+                Text(note.createdAt.formatted(date: .abbreviated, time: .shortened))
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .padding(16)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 

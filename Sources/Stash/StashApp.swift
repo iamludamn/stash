@@ -29,17 +29,14 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
         let rootView = ContentView(
             store: store,
-            targetAppNameProvider: { [weak self] in
-                self?.bridge.lastExternalAppName ?? "Active Input"
-            },
             captureShortcutLabel: { [hotkeyManager] in hotkeyManager.shortcutLabel(for: .smartCapture) },
             onRequestTypingFocus: { [weak self] in
-                self?.bridge.snapshotExternalTargetIfExternal()
+                self?.capturePanelTarget()
                 self?.panelController.focusForKeyboard()
             },
             onRequestPanelFocus: { [weak self] in
                 guard let self else { return }
-                self.bridge.snapshotExternalTargetIfExternal()
+                self.capturePanelTarget()
                 self.panelController.panel.makeFirstResponder(self.panelController.panel)
                 self.panelController.focusForKeyboard()
             },
@@ -52,11 +49,15 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         )
 
         panelController = FloatingPanelController(rootView: rootView)
+        bridge.onExternalAppActivated = { [weak self] in
+            guard let self, self.panelController.panel.isVisible else { return }
+            self.store.pasteTargetName = self.bridge.capturedPasteTargetName
+        }
         panelController.onKeyEvent = { [weak self] event in
             self?.handlePanelKeyEvent(event) ?? false
         }
         panelController.onPageSwipe = { [weak self] towardShelf in
-            guard let self, !self.store.isActionPaletteOpen,
+            guard let self, !self.store.isActionPaletteOpen, self.store.previewNoteID == nil,
                   self.store.editingNoteID == nil, self.store.editingTodoID == nil,
                   (self.panelController.panel.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
             return self.changePanelPage(to: towardShelf ? .shelf : .stash)
@@ -111,8 +112,13 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Panel Show / Dismiss & Keyboard Navigation (Esc, ↑/↓, Enter)
 
-    private func showPanelWithComposerFocus() {
+    private func capturePanelTarget() {
         bridge.snapshotExternalTargetIfExternal()
+        store.pasteTargetName = bridge.capturedPasteTargetName
+    }
+
+    private func showPanelWithComposerFocus() {
+        capturePanelTarget()
         panelController.panel.makeFirstResponder(panelController.panel)
         store.prepareForPanelOpening()
         panelController.focusForKeyboard()
@@ -134,6 +140,10 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func executeActionPaletteItem(_ actionID: String) {
+        if store.removedNotes != nil, let id = UUID(uuidString: actionID) {
+            store.restoreRemovedNote(id)
+            return
+        }
         let notes = store.panelPage == .stash ? store.selectedNotesInOrder() : []
         let activeNoteID = notes.count == 1 ? notes.first?.id : nil
         let selectedIDs = Set(notes.map(\.id))
@@ -144,6 +154,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         switch actionID {
+        case "panel.recent":
+            store.showRecentlyRemoved()
         case "note.popInsert":
             guard let payload = store.payloadForInsert() else { return }
             executePopAndPaste(payload: payload)
@@ -232,6 +244,15 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
         let mods = event.modifierFlags.intersection([.command, .control, .option])
 
+        if store.previewNoteID != nil {
+            if event.keyCode == 53 || (event.keyCode == 49 && mods.isEmpty) {
+                if !event.isARepeat { store.closePreview() }
+                return true
+            }
+            // Let the preview handle scrolling and copying selected text.
+            return false
+        }
+
         if mods == .command, !event.modifierFlags.contains(.shift),
            event.charactersIgnoringModifiers?.lowercased() == "z" {
             if let editor = panelController.panel.firstResponder as? NSTextView {
@@ -265,7 +286,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
         // When Action Palette is open, capture Esc, Up, Down, Enter strictly for the palette
         if store.isActionPaletteOpen {
-            let items = store.currentActionPaletteItems(targetAppName: bridge.lastExternalAppName)
+            let items = store.currentActionPaletteItems(targetAppName: store.pasteTargetName)
             guard mods.isEmpty else { return false }
             let shiftHeld = event.modifierFlags.contains(.shift)
 
@@ -284,6 +305,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 return true
             }
             if (event.keyCode == 36 || event.keyCode == 76) && !shiftHeld && !items.isEmpty { // Enter executes
+                guard !event.isARepeat else { return true }
                 let idx = min(max(store.actionPaletteIndex, 0), items.count - 1)
                 executeActionPaletteItem(items[idx].id)
                 return true
@@ -300,6 +322,13 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         let isVerticalArrow = event.keyCode == 126 || event.keyCode == 125
         let addingToSelection = mods == .command && !shiftHeld && store.panelPage == .stash && isVerticalArrow
         let isReturn = event.keyCode == 36 || event.keyCode == 76
+
+        if event.keyCode == 49, mods.isEmpty, !shiftHeld,
+           !(panelController.panel.firstResponder is NSTextView),
+           let id = store.keyboardFocusedNoteID {
+            if !event.isARepeat { store.showPreview(id) }
+            return true
+        }
 
         if mods == .command && !shiftHeld {
             if isReturn, store.panelPage == .stash, store.keyboardFocusedNoteID != nil,
@@ -560,10 +589,15 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] outcome in
             guard let self else { return }
             switch outcome {
-            case .inserted:
-                _ = self.store.deleteNotes(payload.ids, action: "Inserted")
+            case .inserted(let name):
+                if self.store.deleteNotes(payload.ids, action: "Inserted") {
+                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Removed from Stash")
+                } else {
+                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Kept in Stash")
+                }
             case .copiedWithoutInput:
                 self.panelController.showWithoutStealingFocus()
+                self.store.pasteTargetName = nil
                 self.store.flashStatus("No focused input — copied & kept")
             case .incomplete:
                 self.panelController.showWithoutStealingFocus()
@@ -587,6 +621,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 self.store.toggleDone(ids: payload.ids)
                 self.panelController.showCapturedHUD(text: "Inserted → \(targetName)")
             case .copiedWithoutInput:
+                self.store.pasteTargetName = nil
                 self.store.flashStatus("No focused input — copied & kept")
             case .incomplete:
                 self.store.flashStatus("Paste incomplete — card kept")

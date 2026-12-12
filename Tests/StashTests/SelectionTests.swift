@@ -4,6 +4,33 @@ import Testing
 
 @MainActor
 struct SelectionTests {
+    @Test func previewPreservesDiscontinuousSelectionAndUsesFocusedCard() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let first = try #require(store.appendNote(content: String(repeating: "文", count: 65), sourceApp: nil))
+        let middle = try #require(store.appendNote(content: "Middle", sourceApp: nil))
+        let last = try #require(store.appendNote(content: "Last", sourceApp: nil))
+        store.selectNote(first.id)
+        let actions = store.currentActionPaletteItems(targetAppName: nil).map(\.id)
+        #expect(actions.contains("note.expand"))
+        #expect(actions.contains("panel.recent"))
+        #expect(!actions.contains("note.popInsert"))
+        store.selectNote(last.id, additive: true)
+        store.selectNote(middle.id, additive: true)
+        store.toggleFocusedNoteSelection()
+        let focused = try #require(store.keyboardFocusedNoteID)
+        store.showPreview(focused)
+        #expect(store.previewNoteID == middle.id)
+        store.closePreview()
+        #expect(store.keyboardFocusedNoteID == middle.id)
+        #expect(store.payloadForInsert(noteID: focused)?.ids == [middle.id])
+        #expect(store.selectedNotesInOrder().map(\.id) == [first.id, last.id])
+        store.showPreview(first.id)
+        store.showPage(.shelf)
+        #expect(store.previewNoteID == nil)
+    }
+
     @Test func singleAndMultipleSelectionsShareActions() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

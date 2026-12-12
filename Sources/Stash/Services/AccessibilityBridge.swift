@@ -40,9 +40,17 @@ final class AccessibilityBridge {
     private var appActivationObserver: NSObjectProtocol?
     private var enhancedPIDs: Set<pid_t> = []
     private var clipboardTailTask: Task<Void, Never>?
+    var onExternalAppActivated: (() -> Void)?
 
     var lastExternalAppName: String {
         lastExternalApp?.localizedName ?? "Active Input"
+    }
+
+    /// A hint for the panel. The paste path revalidates the target before writing.
+    var capturedPasteTargetName: String? {
+        guard let target = lastExternalTarget, !target.app.isTerminated,
+              let focused = target.focusedElement, editablePasteTarget(from: focused) != nil else { return nil }
+        return lastExternalAppName
     }
 
     init() {
@@ -76,6 +84,7 @@ final class AccessibilityBridge {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         guard app.processIdentifier != ownPID else { return }
         recordExternalApp(app)
+        onExternalAppActivated?()
     }
 
     @discardableResult

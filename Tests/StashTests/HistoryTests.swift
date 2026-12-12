@@ -5,6 +5,89 @@ import Testing
 
 @MainActor
 struct HistoryTests {
+    @Test func recentCardsKeepOnlyTheLatestRemovalOfEachOfTwentyCards() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        for index in 0...20 {
+            let note = try #require(store.appendNote(content: String(index), sourceApp: nil))
+            #expect(store.deleteNotes([note.id]))
+        }
+        store.showRecentlyRemoved()
+        #expect(store.removedNotes?.map(\.content) == (1...20).reversed().map { String($0) })
+        let card = try #require(store.removedNotes?.last)
+        #expect(store.restoreRemovedNote(card.id))
+        store.updateNote(id: card.id, content: "Updated")
+        #expect(store.deleteNotes([card.id], action: "Inserted"))
+        store.showRecentlyRemoved()
+        #expect(store.removedNotes?.first?.content == "Updated")
+        #expect(store.removedNotes?.filter { $0.id == card.id }.count == 1)
+    }
+
+    @Test func restoreAfterRestartPreservesAttachmentsAndCanBeUndone() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let first = StashStore(storageDirectory: directory)
+        let bytes = Data([1, 2, 3])
+        let shot = try #require(first.appendScreenshot(pngData: bytes, caption: "Shot"))
+        let deleted = try #require(first.appendNote(content: "Deleted", sourceApp: nil))
+        #expect(first.deleteNotes([deleted.id]))
+        #expect(first.deleteNotes([shot.id], action: "Inserted"))
+
+        let store = StashStore(storageDirectory: directory)
+        store.showRecentlyRemoved()
+        #expect(store.removedNotes?.map(\.id) == [shot.id, deleted.id])
+        #expect(store.restoreRemovedNote(shot.id))
+        #expect(!store.isActionPaletteOpen)
+        #expect(store.keyboardFocusedNoteID == shot.id)
+        #expect(!store.restoreRemovedNote(shot.id))
+        let reopened = StashStore(storageDirectory: directory)
+        let restored = try #require(reopened.note(for: shot.id))
+        #expect(reopened.imageData(for: restored) == bytes)
+        #expect(restored.content == "Shot")
+        reopened.showRecentlyRemoved()
+        #expect(reopened.removedNotes?.map(\.id) == [deleted.id])
+        #expect(store.undoLastChange())
+        store.showRecentlyRemoved()
+        #expect(store.removedNotes?.map(\.id) == [shot.id, deleted.id])
+    }
+
+    @Test func recentCardsExcludeMovesMergesAndUndoneDeletes() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let a = try #require(store.appendNote(content: "A", sourceApp: nil))
+        let b = try #require(store.appendNote(content: "B", sourceApp: nil))
+        #expect(store.deleteNotes([b.id]))
+        #expect(store.undoLastChange())
+        store.selectNote(a.id)
+        store.selectNote(b.id, additive: true)
+        store.mergeNotes()
+        #expect(store.moveNotesToShelf([a.id]))
+        let todo = try #require(store.visibleTodos.first)
+        #expect(store.moveTodoToStash(todo.id))
+        #expect(store.undoLastChange())
+        store.showRecentlyRemoved()
+        #expect(store.removedNotes == [])
+    }
+
+    @Test func restoreDoesNotCreateBrokenCardsOrOverwriteNewerChanges() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let missing = try #require(store.appendNote(content: "", imagePath: "missing.png", sourceApp: nil))
+        let note = try #require(store.appendNote(content: "Text", sourceApp: nil))
+        #expect(store.deleteNotes([missing.id, note.id]))
+        store.showRecentlyRemoved()
+        #expect(!store.restoreRemovedNote(missing.id))
+        store.showRecentlyRemoved()
+        let other = StashStore(storageDirectory: directory)
+        #expect(other.appendNote(content: "Later", sourceApp: nil) != nil)
+        #expect(!store.restoreRemovedNote(note.id))
+        #expect(store.document.notes.isEmpty)
+        #expect(StashStore(storageDirectory: directory).document == other.document)
+    }
+
     @Test func recordsLegacyBaselineAndChangesWithoutLosingScreenshots() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

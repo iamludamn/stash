@@ -95,6 +95,47 @@ struct LocalChangeHistory {
         }
     }
 
+    /// Read on demand. A move to Shelf or a merge is not a deletion.
+    func recentlyRemoved(excluding currentIDs: Set<UUID>) throws -> [StashNote] {
+        try withDatabase(create: false) { db in
+            try statement(db, """
+                SELECT c.item_id, c.before_json
+                FROM item_changes c JOIN change_events e ON e.id = c.event_id
+                WHERE c.item_type = 'stash' AND c.after_json IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1 FROM item_changes newer WHERE newer.item_id = c.item_id
+                      AND newer.item_type = 'stash' AND newer.event_id > c.event_id
+                  )
+                  AND (e.action IN ('Inserted', 'Deleted')
+                    OR (e.action = 'Undo' AND (
+                        SELECT event.action FROM item_changes prior
+                        JOIN change_events event ON event.id = prior.event_id
+                        WHERE prior.item_id = c.item_id AND prior.event_id < c.event_id
+                          AND prior.item_type = 'stash' AND prior.before_json IS NULL
+                        ORDER BY prior.event_id DESC LIMIT 1
+                    ) = 'Card restored'))
+                ORDER BY c.event_id DESC, c.before_position
+                """) { query in
+                let decoder = JSONDecoder()
+                decoder.dateDecodingStrategy = .iso8601
+                var notes: [StashNote] = []
+                while notes.count < 20 {
+                    switch sqlite3_step(query) {
+                    case SQLITE_DONE: return notes
+                    case SQLITE_ROW:
+                        guard let id = UUID(uuidString: String(cString: sqlite3_column_text(query, 0))),
+                              !currentIDs.contains(id),
+                              let raw = sqlite3_column_text(query, 1) else { continue }
+                        let data = Data(bytes: raw, count: Int(sqlite3_column_bytes(query, 1)))
+                        notes.append(try decoder.decode(StashNote.self, from: data))
+                    default: throw error(db)
+                    }
+                }
+                return notes
+            }
+        }
+    }
+
     private func readSnapshot(_ db: OpaquePointer) throws -> Snapshot? {
         try statement(db, "SELECT revision, document_json FROM current_state WHERE singleton = 1") { query in
             switch sqlite3_step(query) {

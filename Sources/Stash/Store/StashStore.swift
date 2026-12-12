@@ -22,6 +22,9 @@ final class StashStore {
     var isPageHeaderFocused: Bool = false
     var expandedNoteIDs: Set<UUID> = []
     var editingNoteID: UUID?
+    private(set) var previewNoteID: UUID?
+    private(set) var removedNotes: [StashNote]?
+    var pasteTargetName: String?
 
     // Contextual Cmd+K Action Palette
     var isActionPaletteOpen: Bool = false
@@ -131,6 +134,7 @@ final class StashStore {
 
     func showPage(_ page: PanelPage, focusComposer: Bool = false) {
         panelPage = page
+        previewNoteID = nil
         clearSelection()
         isPageHeaderFocused = !focusComposer
         editingNoteID = nil
@@ -498,7 +502,57 @@ final class StashStore {
 
     // MARK: - Contextual Cmd+K Action Palette
 
-    func currentActionPaletteItems(targetAppName: String) -> [StashActionItem] {
+    func showPreview(_ id: UUID) {
+        guard panelPage == .stash, visibleNotes.contains(where: { $0.id == id }) else { return }
+        closeActionPalette()
+        previewNoteID = id
+    }
+
+    func closePreview() {
+        previewNoteID = nil
+    }
+
+    func showRecentlyRemoved() {
+        do {
+            removedNotes = try changeHistory.recentlyRemoved(excluding: Set(document.notes.map(\.id)))
+            actionPaletteIndex = 0
+            isActionPaletteOpen = true
+        } catch {
+            flashStatus("Couldn’t load recently removed cards")
+        }
+    }
+
+    @discardableResult
+    func restoreRemovedNote(_ id: UUID) -> Bool {
+        guard var note = removedNotes?.first(where: { $0.id == id }),
+              self.note(for: id) == nil else { return false }
+        guard note.imagePath == nil || imageURL(for: note) != nil else {
+            closeActionPalette()
+            flashStatus("Can’t restore — screenshot unavailable")
+            return false
+        }
+        let previous = document
+        note.isDone = false
+        document.notes.append(note)
+        closeActionPalette()
+        guard saveUndoableChange(from: previous, action: "Card restored") else {
+            flashStatus("Couldn’t restore card")
+            return false
+        }
+        showPage(.stash)
+        selectNote(id)
+        return true
+    }
+
+    func currentActionPaletteItems(targetAppName: String?) -> [StashActionItem] {
+        if let removedNotes {
+            return removedNotes.map { note in
+                let title = note.content.isEmpty ? note.imagePath ?? "Screenshot" : note.content
+                return StashActionItem(id: note.id.uuidString, title: title,
+                                       systemImage: note.imagePath == nil ? "doc.text" : "photo")
+            }
+        }
+        let recent = StashActionItem(id: "panel.recent", title: "Recently Removed…", systemImage: "clock.arrow.circlepath")
         let notes = panelPage == .stash ? selectedNotesInOrder() : []
         if !notes.isEmpty {
             var items: [StashActionItem] = []
@@ -510,7 +564,7 @@ final class StashStore {
             if hasText && imageCount == 0 && notes.count > 1 {
                 items.append(StashActionItem(id: "note.copyList", title: "Copy as List", systemImage: "list.number"))
             }
-            if imageCount <= 1, hasText || imageCount == 1 {
+            if let targetAppName, imageCount <= 1, hasText || imageCount == 1 {
                 items.append(StashActionItem(id: "note.popInsert", title: "Insert into \(targetAppName)", systemImage: "arrow.up.left.square"))
                 items.append(StashActionItem(id: "note.insertKeepOpen", title: "Insert & Keep Open", systemImage: "arrow.up.left.square"))
             }
@@ -533,12 +587,11 @@ final class StashStore {
                 if note.imagePath != nil {
                     items.append(StashActionItem(id: "note.annotate", title: "Annotate…", systemImage: "pencil.tip.crop.circle"))
                 }
-                if note.imagePath != nil || note.content.count >= 85 || note.content.contains("\n") {
-                    items.append(StashActionItem(id: "note.expand", title: expandedNoteIDs.contains(note.id) ? "Collapse" : "Expand", systemImage: "arrow.up.left.and.arrow.down.right"))
-                }
+                items.append(StashActionItem(id: "note.expand", title: expandedNoteIDs.contains(note.id) ? "Collapse" : "Expand", systemImage: "arrow.up.left.and.arrow.down.right"))
             } else if imageCount <= 1 {
                 items.append(StashActionItem(id: "note.merge", title: "Merge Notes", systemImage: "arrow.triangle.merge"))
             }
+            items.append(recent)
             items.append(StashActionItem(id: "note.delete", title: "Delete", systemImage: "trash", isDestructive: true))
             return items
         }
@@ -568,6 +621,7 @@ final class StashStore {
             ),
             StashActionItem(id: "panel.newTodo", title: "Add to Shelf", systemImage: "plus.circle")
         ]
+        if panelPage == .stash { items.insert(recent, at: 0) }
         if completedTodoCount > 0 {
             items.append(StashActionItem(id: "panel.clearDoneTodos", title: "Clear Done on Shelf", systemImage: "trash.slash"))
         }
@@ -577,6 +631,7 @@ final class StashStore {
     }
 
     var actionPaletteHeaderTitle: String {
+        if let removedNotes { return removedNotes.isEmpty ? "No recently removed cards" : "Recently Removed · ↩ Restore" }
         if panelPage == .stash {
             let count = selectedNotesInOrder().count
             if count > 0 { return count == 1 ? "Selected Item" : "\(count) Selected" }
@@ -589,7 +644,7 @@ final class StashStore {
 
     func toggleActionPalette() {
         if isActionPaletteOpen {
-            isActionPaletteOpen = false
+            closeActionPalette()
         } else {
             actionPaletteIndex = 0
             isActionPaletteOpen = true
@@ -598,6 +653,7 @@ final class StashStore {
 
     func closeActionPalette() {
         isActionPaletteOpen = false
+        removedNotes = nil
         actionPaletteIndex = 0
     }
 
