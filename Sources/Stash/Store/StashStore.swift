@@ -29,6 +29,7 @@ final class StashStore {
     var pasteTargetName: String?
 
     // Contextual Cmd+K Action Palette
+    var isShowingShortcutHints = false
     var isActionPaletteOpen: Bool = false
     var actionPaletteIndex: Int = 0
     var showCompleted: Bool = false
@@ -70,6 +71,7 @@ final class StashStore {
 
     private static let undoLimit = 20
     private var undoHistory: [UndoEntry] = []
+    var canUndo: Bool { !undoHistory.isEmpty }
     private var bannerTask: Task<Void, Never>?
 
     init(storageDirectory customDirectory: URL? = nil) {
@@ -429,6 +431,56 @@ final class StashStore {
         isPageHeaderFocused = false
     }
 
+    func selectAllVisibleNotes() {
+        guard panelPage == .stash else { return }
+        let ids = orderedVisibleNoteIDs
+        guard let first = ids.first else { return }
+        let focus = keyboardFocusedNoteID.flatMap { ids.contains($0) ? $0 : nil } ?? first
+        selectNote(focus)
+        selectedNoteIDs = Set(ids)
+    }
+
+    var hasExtendedSelection: Bool {
+        selectedNoteIDs.count > 1 || (selectedNoteIDs.count == 1 && selectedNoteIDs.first != keyboardFocusedNoteID)
+    }
+
+    func cancelExtendedSelection() {
+        guard hasExtendedSelection else { return }
+        if let focus = keyboardFocusedNoteID {
+            selectNote(focus)
+        } else {
+            clearSelection()
+        }
+    }
+
+    // Deliberate list deletion advances focus. Pasting and background changes
+    // use deleteNotes directly and must not select a new card.
+    @discardableResult
+    func deleteListSelection() -> Bool {
+        let isStash = panelPage == .stash
+        let order = isStash ? orderedVisibleNoteIDs : visibleTodos.map(\.id)
+        let focus = isStash ? keyboardFocusedNoteID : keyboardFocusedTodoID
+        let targets: Set<UUID> = isStash ? selectedNoteIDs.intersection(order) : focus.map { [$0] } ?? []
+        guard !targets.isEmpty else { return false }
+
+        let anchor = focus.flatMap { order.firstIndex(of: $0) } ?? order.startIndex
+        let next = order[anchor...].first { !targets.contains($0) }
+            ?? order[..<anchor].last { !targets.contains($0) }
+
+        if isStash {
+            guard deleteNotes(targets) else { return false }
+        } else {
+            guard let focus, deleteTodo(focus) else { return false }
+        }
+        clearSelection()
+        if let next {
+            if isStash { selectNote(next) } else { keyboardFocusedTodoID = next }
+        } else {
+            isPageHeaderFocused = true
+        }
+        return true
+    }
+
     func toggleFocusedNoteSelection() {
         guard panelPage == .stash, let id = keyboardFocusedNoteID else { return }
         selectNote(id, additive: true)
@@ -509,6 +561,14 @@ final class StashStore {
         guard panelPage == .stash, visibleNotes.contains(where: { $0.id == id }) else { return }
         closeActionPalette()
         previewNoteID = id
+    }
+
+    func stepPreview(up: Bool) {
+        let ids = orderedVisibleNoteIDs
+        guard let id = previewNoteID, let index = ids.firstIndex(of: id) else { return }
+        let next = index + (up ? -1 : 1)
+        guard ids.indices.contains(next) else { return }
+        previewNoteID = ids[next]
     }
 
     func closePreview() {

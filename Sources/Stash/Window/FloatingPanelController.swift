@@ -11,6 +11,13 @@ final class StashFloatingPanel: NSPanel {
     static let minimumSize = NSSize(width: 290, height: 380)
     static let maximumSize = NSSize(width: 620, height: 1100)
 
+    var onResignKey: (() -> Void)?
+
+    override func resignKey() {
+        super.resignKey()
+        onResignKey?()
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -41,6 +48,8 @@ final class StashFloatingPanel: NSPanel {
 final class FloatingPanelController {
     let panel: StashFloatingPanel
     var onKeyEvent: ((NSEvent) -> Bool)?
+    var onShortcutHints: ((Bool) -> Void)?
+    private var hintTask: Task<Void, Never>?
     var onPageSwipe: ((Bool) -> Bool)?
 
     private var eventMonitor: Any?
@@ -61,14 +70,16 @@ final class FloatingPanelController {
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         self.panel.contentView = hosting
 
-        self.eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] event in
-            guard let self, self.panel.isVisible, event.window === self.panel else {
-                return event
-            }
+        panel.onResignKey = { [weak self] in self?.cancelShortcutHints() }
+        let events: NSEvent.EventTypeMask = [.keyDown, .scrollWheel, .flagsChanged, .leftMouseDown, .rightMouseDown]
+        self.eventMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+            guard let self, self.panel.isVisible else { return event }
+            if self.panel.isKeyWindow { self.updateShortcutHints(for: event) }
+            guard event.window === self.panel else { return event }
             if event.type == .keyDown {
                 return self.onKeyEvent?(event) == true ? nil : event
             }
-            guard event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return event }
+            guard event.type == .scrollWheel, event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty else { return event }
             if let towardShelf = self.pageSwipe.update(
                 phase: event.phase, x: event.scrollingDeltaX, y: event.scrollingDeltaY
             ), self.onPageSwipe?(towardShelf) == true {
@@ -78,7 +89,29 @@ final class FloatingPanelController {
         }
     }
 
+    // Only called for the visible key panel. Any intervening key, mouse
+    // action, modifier change, loss of focus or dismissal cancels the hold.
+    func updateShortcutHints(for event: NSEvent) {
+        cancelShortcutHints()
+        guard event.type == .flagsChanged, event.keyCode == 55 || event.keyCode == 54,
+              event.modifierFlags.intersection([.command, .shift, .option, .control, .function]) == .command
+        else { return }
+        hintTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            guard let self, (self.panel.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+            self.onShortcutHints?(true)
+        }
+    }
+
+    private func cancelShortcutHints() {
+        guard let hintTask else { return }
+        hintTask.cancel()
+        self.hintTask = nil
+        onShortcutHints?(false)
+    }
+
     func stop() {
+        cancelShortcutHints()
         if let m = eventMonitor {
             NSEvent.removeMonitor(m)
             eventMonitor = nil
@@ -128,6 +161,7 @@ final class FloatingPanelController {
     }
 
     func hide() {
+        cancelShortcutHints()
         panel.orderOut(nil)
     }
 

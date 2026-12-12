@@ -73,22 +73,35 @@ struct ContentView: View {
 
             if store.isActionPaletteOpen {
                 actionPaletteOverlay
-                    .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .bottom)))
+                    .transition(.opacity)
             }
         }
         .overlayPreferenceValue(CardBounds<PreviewAnchor>.self) { bounds in
             GeometryReader { proxy in
                 ZStack {
                     if let id = store.previewNoteID, let note = store.note(for: id) {
-                        CardPreview(note: note, imageURL: store.imageURL(for: note), onClose: store.closePreview)
+                        CardPreview(note: note, imageURL: store.imageURL(for: note),
+                                    order: store.orderedVisibleNoteIDs, onClose: store.closePreview)
                             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                             .transition(.preview(from: bounds[id].map { proxy[$0] }, in: proxy.size, reduced: reduceMotion))
                     }
                 }
-                .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.04), value: store.previewNoteID)
+                .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.04), value: store.previewNoteID != nil)
             }
             .allowsHitTesting(store.previewNoteID != nil)
         }
+        .overlay {
+            if store.isShowingShortcutHints && !store.isActionPaletteOpen
+                && store.editingNoteID == nil && store.editingTodoID == nil {
+                ZStack {
+                    Color.black.opacity(0.10)
+                    ShortcutHints(store: store, inComposer: store.panelPage == .stash ? isComposerFocused : isTodoComposerFocused)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: store.isShowingShortcutHints)
         .onChange(of: store.selectedNoteIDs) { before, after in
             if after.count > 1 && after.count > before.count { haptic() }
         }
@@ -125,6 +138,11 @@ struct ContentView: View {
     private func haptic() {
         guard !reduceMotion else { return }
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+
+    private var rowTransition: AnyTransition {
+        let exit: AnyTransition = reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94))
+        return .asymmetric(insertion: arrival, removal: exit)
     }
 
     private var arrival: AnyTransition {
@@ -177,7 +195,7 @@ struct ContentView: View {
                             .animation(.easeInOut(duration: 0.12).delay(0.18), value: isFading && !reduceMotion)
                             .allowsHitTesting(!completion)
                             .accessibilityHidden(completion)
-                            .transition(.asymmetric(insertion: arrival, removal: .opacity))
+                            .transition(rowTransition)
                             .id(note.id)
                         }
                         if displayedNotes.isEmpty {
@@ -281,7 +299,7 @@ struct ContentView: View {
                                         if store.deleteTodo(todo.id) { onRequestPanelFocus() }
                                     }
                                 )
-                                .transition(.asymmetric(insertion: arrival, removal: .opacity))
+                                .transition(rowTransition)
                                 .id(todo.id)
                             }
                         }
@@ -364,7 +382,7 @@ struct ContentView: View {
 
     private func cardActions(for focus: UUID) -> some View {
         let count = store.selectedNoteIDs.count
-        let separateSelection = count > 1 || (count == 1 && !store.selectedNoteIDs.contains(focus))
+        let separateSelection = store.hasExtendedSelection
         let quantity = separateSelection ? " 1" : ""
         let action = store.pasteTargetName.map { "Paste\(quantity) to \($0)" } ?? "Copy\(quantity) & keep"
         let detail = store.pasteTargetName.map { "Paste the focused card to \($0) and remove it from Stash" }
@@ -457,6 +475,12 @@ struct ContentView: View {
                                             .lineLimit(1)
                                             .help(item.title)
                                         Spacer(minLength: 0)
+                                        if let shortcut = item.shortcut {
+                                            Text(shortcut)
+                                                .font(.system(size: 11.5, weight: .medium))
+                                                .foregroundStyle(.secondary)
+                                                .fixedSize()
+                                        }
                                     }
                                     .foregroundStyle(item.isDestructive ? Color.red : Color.primary)
                                     .padding(.horizontal, 8)
@@ -788,6 +812,7 @@ private struct NoteCardView: View {
 private struct CardPreview: View {
     let note: StashNote
     let imageURL: URL?
+    let order: [UUID]
     let onClose: () -> Void
 
     var body: some View {
@@ -799,6 +824,12 @@ private struct CardPreview: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close preview")
                 Text("Preview").fontWeight(.semibold)
+                if order.count > 1, let index = order.firstIndex(of: note.id) {
+                    Text("↑ ↓  \(index + 1)/\(order.count)")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("Card \(index + 1) of \(order.count), up and down to browse")
+                }
                 Spacer()
                 Text("Space / Esc").foregroundStyle(.secondary)
             }
@@ -823,6 +854,7 @@ private struct CardPreview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
             }
+            .id(note.id)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }

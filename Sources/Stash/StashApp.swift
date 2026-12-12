@@ -56,6 +56,10 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         panelController.onKeyEvent = { [weak self] event in
             self?.handlePanelKeyEvent(event) ?? false
         }
+        panelController.onShortcutHints = { [weak self] visible in
+            guard let self else { return }
+            self.store.isShowingShortcutHints = visible
+        }
         panelController.onPageSwipe = { [weak self] towardShelf in
             guard let self, !self.store.isActionPaletteOpen, self.store.previewNoteID == nil,
                   self.store.editingNoteID == nil, self.store.editingTodoID == nil,
@@ -188,8 +192,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             if let activeNoteID { store.toggleExpand(activeNoteID) }
         case "note.merge":
             store.mergeNotes()
-        case "note.delete":
-            store.deleteNotes(selectedIDs)
+        case "note.delete", "todo.delete":
+            store.deleteListSelection()
         case "todo.toggleDone":
             if let todoID = activeTodoID {
                 store.toggleTodoDone(todoID)
@@ -208,10 +212,6 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         case "todo.edit":
             if let todoID = activeTodoID {
                 store.editingTodoID = todoID
-            }
-        case "todo.delete":
-            if let todoID = activeTodoID {
-                _ = store.deleteTodo(todoID)
             }
         case "panel.toggleTodo":
             _ = changePanelPage(to: store.panelPage == .stash ? .shelf : .stash)
@@ -244,8 +244,15 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
         let mods = event.modifierFlags.intersection([.command, .control, .option])
 
+        let shiftHeld = event.modifierFlags.contains(.shift)
+        let plain = mods.isEmpty && !shiftHeld
+        let isVerticalArrow = event.keyCode == 126 || event.keyCode == 125
         if store.previewNoteID != nil {
-            if event.keyCode == 53 || (event.keyCode == 49 && mods.isEmpty) {
+            if plain && isVerticalArrow {
+                store.stepPreview(up: event.keyCode == 126)
+                return true
+            }
+            if plain && (event.keyCode == 53 || event.keyCode == 49) {
                 if !event.isARepeat { store.closePreview() }
                 return true
             }
@@ -288,9 +295,9 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         if store.isActionPaletteOpen {
             let items = store.currentActionPaletteItems(targetAppName: store.pasteTargetName)
             guard mods.isEmpty else { return false }
-            let shiftHeld = event.modifierFlags.contains(.shift)
 
             if event.keyCode == 53 && !shiftHeld { // Esc closes palette only
+                guard !event.isARepeat else { return true }
                 withAnimation(.easeOut(duration: 0.12)) {
                     store.closeActionPalette()
                 }
@@ -313,13 +320,22 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
 
-        // Never interfere with inline note or todo editing
-        if store.editingNoteID != nil || store.editingTodoID != nil {
-            return false
+        if plain && event.keyCode == 53 {
+            guard !event.isARepeat else { return true }
+            if store.editingNoteID != nil || store.editingTodoID != nil {
+                store.editingNoteID = nil
+                store.editingTodoID = nil
+                panelController.panel.makeFirstResponder(panelController.panel)
+            } else if store.hasExtendedSelection {
+                store.cancelExtendedSelection()
+            } else {
+                dismissPanelAndRestoreFocus()
+            }
+            return true
         }
 
-        let shiftHeld = event.modifierFlags.contains(.shift)
-        let isVerticalArrow = event.keyCode == 126 || event.keyCode == 125
+        guard store.editingNoteID == nil, store.editingTodoID == nil else { return false }
+
         let addingToSelection = mods == .command && !shiftHeld && store.panelPage == .stash && isVerticalArrow
         let isReturn = event.keyCode == 36 || event.keyCode == 76
 
@@ -331,6 +347,24 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if mods == .command && !shiftHeld {
+            if !(panelController.panel.firstResponder is NSTextView) {
+                if event.keyCode == 51 { // Command-Delete, never bare Backspace
+                    if !event.isARepeat { store.deleteListSelection() }
+                    return true
+                }
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "a" where store.panelPage == .stash:
+                    if !event.isARepeat { store.selectAllVisibleNotes() }
+                    return true
+                case "e":
+                    if !event.isARepeat {
+                        executeActionPaletteItem(store.panelPage == .stash ? "note.edit" : "todo.edit")
+                    }
+                    return true
+                default:
+                    break
+                }
+            }
             if isReturn, store.panelPage == .stash, store.keyboardFocusedNoteID != nil,
                !(panelController.panel.firstResponder is NSTextView) {
                 if !event.isARepeat { store.toggleFocusedNoteSelection() }
@@ -362,12 +396,6 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 panelController.panel.makeFirstResponder(panelController.panel)
                 store.showPage(store.panelPage)
             }
-            return true
-        }
-
-        // Esc closes Stash and restores focus to the previous external app
-        if event.keyCode == 53 && !shiftHeld {
-            dismissPanelAndRestoreFocus()
             return true
         }
 
