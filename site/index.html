@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Eaty — Eat It Up.</title>
+  <meta name="description" content="A tiny scratchpad for your Mac. Capture a draft, selected text or a screenshot with both Shift keys. Paste it right where you need it.">
+  <meta name="theme-color" content="#ffffff">
+  <meta property="og:title" content="Eaty — Eat It Up.">
+  <meta property="og:description" content="A little Mac scratchpad for drafts, quotes and screenshots.">
+  <meta property="og:image" content="assets/cover.png">
+  <link rel="icon" type="image/svg+xml" href="assets/eaty.svg">
+  <link rel="stylesheet" href="eaty.css">
+  <script src="eaty.js" defer></script>
+</head>
+<body id="top">
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <path id="spark" d="M0-30Q2-4 24-1Q4 2 0 30Q-2 5-25 2Q-3-2 0-30Z"/>
+      <path id="rays" d="M4-9Q12-30 14-41Q20-49 23-40Q25-35 4-9ZM14-1Q31-23 46-25Q54-23 47-17Q37-10 14-1ZM18 7Q59 0 53 14Q51 18 18 7Z"/>
+      <symbol id="underline" viewBox="0 0 510 44" preserveAspectRatio="none">
+        <path d="M4 24C95 6 327-4 498 8Q522 16 494 16C369 16 167 32 11 35Q-4 33 4 24ZM168 40Q310 23 428 29Q451 34 423 36Q278 32 168 40Z"/>
+      </symbol>
+      <symbol id="apple" viewBox="0 0 24 24">
+        <path d="M17.15 12.58c-.02-2 1.18-3.7 3-4.64a6.13 6.13 0 0 0-4.72-2.53c-1.99-.15-3.47 1.12-4.37 1.12-.95 0-2.26-1.07-3.84-1.04a5.9 5.9 0 0 0-5.03 3.05c-2.13 3.71-.53 9.19 1.53 12.14 1 1.44 2.19 3.05 3.79 2.99 1.52-.06 2.08-.96 3.93-.96 1.81 0 2.34.96 3.96.92 1.68-.03 2.74-1.46 3.73-2.92a13.3 13.3 0 0 0 1.7-3.56 5.3 5.3 0 0 1-3.68-4.57ZM14.16 3.5A5.27 5.27 0 0 0 15.4 0a5.6 5.6 0 0 0-3.6 1.76 4.9 4.9 0 0 0-1.26 3.43 4.62 4.62 0 0 0 3.62-1.69Z" transform="translate(1 .3) scale(.96)"/>
+      </symbol>
+      <symbol id="github" viewBox="0 0 24 24">
+        <path d="M12 .7A11.5 11.5 0 0 0 8.36 23.1c.58.1.79-.25.79-.55v-2.16c-3.2.69-3.87-1.35-3.87-1.35-.53-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.16.09 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96a2.43 2.43 0 0 1 .73-1.53c-2.55-.3-5.24-1.28-5.24-5.7 0-1.25.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.16 1.18a11 11 0 0 1 5.75 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.23 2.76.11 3.05a4.44 4.44 0 0 1 1.19 3.09c0 4.43-2.7 5.39-5.27 5.68.42.36.78 1.05.78 2.13v3.17c0 .3.21.66.8.55A11.5 11.5 0 0 0 12 .7Z"/>
+      </symbol>
+      <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></symbol>
+      <!-- The face and folded note share the paths of the macOS icon. -->
+      <g id="face" fill="currentColor">
+        <path d="M340 257C441 239 548 234 668 226C729 223 822 223 879 230C987 234 1031 291 1045 391C1066 537 1083 690 1086 793C1088 920 1065 966 966 997C918 1012 882 1011 827 1016C679 1024 505 1029 372 1029C236 1028 178 997 161 862C147 742 141 589 154 468C170 326 214 269 340 257Z"/>
+        <g class="eyes" fill="white">
+          <path d="M479 414C504 418 519 444 509 483C500 517 479 534 453 529C428 524 418 497 426 462C433 432 455 410 479 414Z"/>
+          <path d="M794 473C821 475 837 501 830 535C824 567 805 584 780 581C755 578 741 550 746 517C750 489 770 471 794 473Z"/>
+        </g>
+        <path class="smile" fill="white" d="M385 657C471 728 691 735 824 654C858 633 880 662 853 701Q850 705 848 702Q840 691 841 677C713 766 447 769 363 693C338 670 357 639 385 657Z"/>
+      </g>
+      <g id="paper" fill="currentColor">
+        <path d="M476 801Q473 784 499 774L837 682Q921 830 934 883C935 916 855 1015 825 1017C767 1024 662 1062 601 1081Q580 1087 572 1068Z"/>
+        <path fill="white" d="M506 810Q499 797 521 790Q583 766 643 759C713 750 799 725 831 701C854 747 878 816 908 882C824 904 819 906 816 921Q809 960 807 988C731 1007 664 1029 597 1052Q549 912 506 810ZM834 923Q871 912 905 899Q860 967 826 999Q827 967 834 923Z"/>
+        <path d="M614 846C653 830 702 814 753 793C771 786 779 805 760 816C727 831 661 853 616 871C598 878 592 854 614 846ZM616 918C683 892 775 859 821 838C839 830 849 850 831 860C780 883 676 919 623 941C607 947 600 925 616 918Z"/>
+      </g>
+      <symbol id="mark" viewBox="107 195 1010 930"><use href="#face"/><use href="#paper"/></symbol>
+    </defs>
+  </svg>
+
+  <a class="skip" href="#demo">Skip to interactive demo</a>
+  <header class="wrap masthead">
+    <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>Eaty</a>
+    <nav aria-label="Main">
+      <a href="#demo">How it works</a>
+      <a href="#shortcuts">Shortcuts</a>
+      <a href="#faq">FAQ</a>
+      <a class="repo" href="https://github.com/iamludamn/stash/tree/92da1f9795cf19e19f01d652e7fb5e067e5e7a11" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#github"/></svg>GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="wrap hero" aria-labelledby="headline">
+      <div class="hero-copy">
+        <h1 id="headline">Eat It <span>Up.<svg aria-hidden="true"><use href="#underline"/></svg></span></h1>
+        <p>Press both Shift keys to save a draft, a quote, or a screenshot. Paste it anywhere on your Mac.</p>
+        <div class="hero-actions">
+          <button class="primary" data-open="install"><svg aria-hidden="true"><use href="#apple"/></svg>Get Eaty for Mac</button>
+          <button class="film-link" data-open="film">
+            <svg viewBox="0 0 36 36" aria-hidden="true"><path d="M17 2C8 2 1 9 2 19C3 29 10 35 20 34C29 33 35 26 34 16C33 7 27 1 17 2Z" stroke="currentColor" stroke-width="2.4" fill="none"/><path d="M14 11Q14 10 16 11L26 17Q27 18 26 19L15.8 25Q14 26 14 24Z"/></svg>
+            Watch the film <span>0:54</span>
+          </button>
+        </div>
+        <div class="free-note">
+          <svg viewBox="0 0 58 38" aria-hidden="true"><path d="M53 29C30 36 5 29 8 5M1 16 8 4 18 14" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2"/></svg>
+          Free &amp; open source
+        </div>
+      </div>
+      <button class="art" id="feed" aria-label="Feed Eaty a note">
+        <svg class="scene" viewBox="0 0 620 500" aria-hidden="true">
+          <g class="orbit" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M67 172C35 234 117 266 143 225C155 204 124 196 121 219C117 255 170 283 193 278" stroke-dasharray="5 10" stroke-width="2.5"/>
+            <g class="floating leaf">
+              <g transform="translate(87 109) rotate(-17)">
+                <path fill="white" d="M-47-42Q-42-47 47-45L52 23 28 46-50 43Z"/>
+                <path d="M51 22 28 21 28 46M-27-21Q-8-23 24-22M-29-4 31-3M-29 14 9 15"/>
+              </g>
+            </g>
+            <g class="floating bubble">
+              <g transform="translate(523 99) rotate(12)">
+                <path fill="white" d="M-28 26C-87 10-59-43 7-42C79-41 83 24 15 32L-13 53-10 30Z"/>
+                <g fill="currentColor" stroke="none"><circle cx="-23" cy="-4" r="5"/><circle cy="-6" r="5"/><circle cx="23" cy="-5" r="5"/></g>
+              </g>
+            </g>
+            <g class="floating photo">
+              <g transform="translate(536 356) rotate(13)">
+                <path fill="white" d="M-56-49Q-38-52 55-48L57 47Q40 48-58 46Z"/>
+                <path d="M-44-36 42-36 44 23-44 22ZM-43 12-16-13 5 6 21-9 43 10"/>
+                <circle cx="11" cy="-20" r="6"/>
+              </g>
+            </g>
+          </g>
+          <use href="#spark" transform="translate(220 50) scale(.58) rotate(12)"/>
+          <use href="#spark" transform="translate(499 234) scale(.89) rotate(7)"/>
+          <use href="#spark" transform="translate(541 209) scale(.38)"/>
+          <use href="#spark" transform="translate(97 347) scale(.98) rotate(-8)"/>
+          <use href="#spark" transform="translate(57 378) scale(.39)"/>
+          <use href="#rays" transform="translate(395 84) rotate(-10) scale(.88)"/>
+          <path class="shadow" d="M174 443C217 434 354 429 448 437C473 440 468 444 446 447C388 453 221 456 181 451C155 449 155 446 174 443Z"/>
+          <g class="float-body">
+            <g class="body" transform="translate(306 247) rotate(-5) scale(.327) translate(-615 -620)">
+              <use href="#face"/>
+              <g class="munch"><use href="#paper"/></g>
+            </g>
+          </g>
+        </svg>
+      </button>
+    </section>
+
+    <section id="demo" class="demo" aria-labelledby="demo-title">
+      <svg class="edge" viewBox="0 0 1440 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 29Q125 35 350 17Q516 6 785 18Q1003 29 1198 16Q1307 7 1440 11V42H0Z"/></svg>
+      <div class="wrap play-layout">
+        <div class="play-copy">
+          <h2 id="demo-title">Try a bite.<svg aria-hidden="true" viewBox="0 0 64 88"><use href="#rays" transform="translate(2 50) rotate(4)"/></svg></h2>
+          <div class="options" role="group" aria-label="Choose a capture example">
+            <button aria-pressed="true" data-example="draft">Draft</button>
+            <button aria-pressed="false" data-example="selection">Selection</button>
+            <button aria-pressed="false" data-example="screenshot">Screenshot</button>
+          </div>
+          <div aria-live="polite" aria-atomic="true"><p id="instruction"></p></div>
+          <div id="controls" class="controls"></div>
+          <span class="sim-note">Interactive demo · Nothing is sent</span>
+        </div>
+        <div class="stage" id="stage">
+          <div class="window" id="window"></div>
+          <div class="bite" aria-hidden="true"><svg><use href="#mark"/></svg></div>
+          <div class="peek" id="peek" hidden></div>
+        </div>
+      </div>
+      <svg class="edge bottom" viewBox="0 0 1440 42" preserveAspectRatio="none" aria-hidden="true"><path d="M0 29Q107 43 408 19T930 22T1440 10V42H0Z"/></svg>
+    </section>
+
+    <section id="shortcuts" class="wrap shortcuts" aria-labelledby="key-title">
+      <div>
+        <h2 id="key-title">Your keys.<br>Your way.</h2>
+        <p>Press <kbd>⌘,</kbd> in Eaty to customize all eight shortcuts.</p>
+        <button class="text-link" data-open="settings">See all shortcuts</button>
+      </div>
+      <dl class="keys">
+        <div><dt>Smart Capture</dt><dd><kbd>Left Shift</kbd> + <kbd>Right Shift</kbd></dd></div>
+        <div><dt>Show or hide Eaty</dt><dd><kbd>Right Shift</kbd> × 2</dd></div>
+        <div><dt>Preview</dt><dd>Hold <kbd>Space</kbd></dd></div>
+        <div><dt>Paste into the active app</dt><dd><kbd>Return</kbd></dd></div>
+        <div><dt>Open actions</dt><dd><kbd>⌘K</kbd></dd></div>
+      </dl>
+    </section>
+
+    <section id="faq" class="wrap faq" aria-labelledby="faq-title">
+      <div>
+        <h2 id="faq-title">FAQ</h2>
+        <svg class="questions" viewBox="0 0 242 150" aria-hidden="true">
+          <use href="#mark" x="8" y="26" width="123" height="116" transform="rotate(-9 67 82)"/>
+          <path d="M142 62C114 28 161 3 197 13C242 23 227 70 176 71L144 87L154 65Z" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/>
+          <text x="177" y="59" text-anchor="middle" class="hand">?</text>
+        </svg>
+      </div>
+      <div class="answers">
+        <details><summary>What’s the difference between Later and Keep?</summary>
+          <p>Later holds drafts, selections, and screenshots you’ll use soon. Move text to Keep for longer-term reference. A screenshot stays in Later when you copy its caption to Keep.</p></details>
+        <details><summary>What happens after I paste?</summary>
+          <p>Press Return to paste the focused card into the app you came from. Eaty removes the card after a successful paste. Use ⌘C to copy it and leave it in Later. The clock in Later lets you bring back recently removed cards.</p></details>
+        <details><summary>Where does my stuff live?</summary>
+          <p>On your Mac. Eaty stores notes, screenshots, and history locally. It uses Accessibility to read selections and paste into other apps, and Screen Recording to capture screenshots. The Shift gestures may also need Input Monitoring.</p></details>
+        <details><summary>Does it work outside T3 Code?</summary>
+          <p>Yes. Click into a text field in your editor, a chat, or another app before opening Eaty. With no editable field available, Eaty copies your card and leaves it in Later. Image support depends on the receiving app.</p></details>
+        <details><summary>Is Eaty free?</summary>
+          <p>Yes. Eaty is open source under the MIT license. You can <button class="text-link" data-open="install">build it on your Mac</button> with Swift 6 and macOS 14 or later.</p></details>
+      </div>
+    </section>
+
+    <section class="outro" aria-labelledby="end-title">
+      <svg aria-hidden="true" viewBox="0 0 202 109"><use href="#mark" x="48" y="10" width="105" height="97"/><use href="#spark" transform="translate(25 69) scale(.5)"/><use href="#spark" transform="translate(42 27) scale(.23)"/><use href="#rays" transform="translate(149 24) scale(.46)"/></svg>
+      <h2 id="end-title">Still hungry?</h2>
+      <button class="primary" data-open="install"><svg aria-hidden="true"><use href="#apple"/></svg>Get Eaty for Mac</button>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><svg aria-hidden="true"><use href="#mark"/></svg>Eaty</a>
+    <span>Made by Ludamn</span>
+    <a href="https://github.com/iamludamn/stash/tree/92da1f9795cf19e19f01d652e7fb5e067e5e7a11" target="_blank" rel="noopener">GitHub</a>
+    <button data-open="film">Watch the film</button>
+  </footer>
+
+  <dialog id="film" aria-label="Eaty — Eat It Up. Product film">
+    <button class="close" aria-label="Close film"><svg><use href="#cross"/></svg></button>
+    <video src="assets/eat-it-up.mp4" poster="assets/cover.png" controls playsinline preload="none" aria-label="Eaty product film, 54 seconds with music and sound effects"></video>
+  </dialog>
+  <dialog id="settings" aria-label="Default shortcuts">
+    <button class="close" aria-label="Close shortcuts"><svg><use href="#cross"/></svg></button>
+    <img src="assets/shortcuts.png" width="460" height="544" alt="Smart Capture with both Shift keys. Double-tap Right Shift to show or hide Eaty. In Eaty, ⌘K opens actions, Space previews, ⌘E edits, ⌘Delete deletes, ⌘1 opens Later and ⌘2 opens Keep.">
+  </dialog>
+  <dialog id="install" aria-labelledby="get-title">
+    <button class="close" aria-label="Close install guide"><svg><use href="#cross"/></svg></button>
+    <svg class="get-icon" aria-hidden="true"><use href="#mark"/></svg>
+    <h2 id="get-title">Get Eaty for Mac</h2>
+    <p>Build Eaty from source on macOS 14 or later. You’ll need Swift 6 or newer from Xcode or its Command Line Tools.</p>
+    <a class="primary" href="https://github.com/iamludamn/stash/archive/92da1f9795cf19e19f01d652e7fb5e067e5e7a11.zip">Download source ZIP</a>
+    <p>Unzip the file, open the extracted folder in Terminal, and run these commands.</p>
+    <div class="code"><code>./scripts/build-app.sh release
+open "$HOME/Applications/Eaty.app"</code><button id="copy">Copy</button></div>
+    <p class="tip">Double-tap Right Shift to open Eaty.</p>
+  </dialog>
+</body>
+</html>

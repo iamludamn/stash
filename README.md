@@ -19,6 +19,10 @@ When upgrading from Stash, quit the old app before opening Eaty. Both builds use
 
 The build script accepts an optional destination as its second argument. It uses an available Apple signing identity or falls back to ad hoc signing for local use.
 
+## Product website
+
+Open [site/index.html](site/index.html) directly in a browser. The page, demo and launch film work offline. Keep the files in `site/` together when copying it. The demo uses sample content and never sends anything to another app.
+
 ## Shortcut settings
 
 Press **⌘,** while Eaty has focus, or right-click the Eaty face in the panel or menu bar and choose **Settings…**. You can also open **Settings…** from the actions menu when no card is selected.
