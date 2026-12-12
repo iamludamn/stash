@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-private enum QueueLayout {
+enum QueueLayout {
     static let horizontalInset: CGFloat = 12
     static let rowSpacing: CGFloat = 3
     static let rowShape = RoundedRectangle(cornerRadius: 17, style: .continuous)
@@ -25,6 +25,7 @@ struct ContentView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var fadingNotes: Set<UUID> = []
     @State private var isComposerFocused: Bool = false
     @State private var composerHeight: CGFloat = 20
@@ -45,36 +46,53 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            if colorScheme == .dark {
-                Color(white: 0.117)
-            } else {
-                Color(red: 0.934, green: 0.94, blue: 0.956)
-            }
+            if !reduceTransparency { QueueBackdrop().allowsHitTesting(false) }
+            (colorScheme == .dark ? Color(white: 0.117) : Color(red: 0.934, green: 0.94, blue: 0.956))
+                .opacity(reduceTransparency ? 1 : 0.86)
 
             VStack(spacing: 0) {
                 pageTabs
-                ZStack {
-                    stashPage
-                        .opacity(store.panelPage == .stash ? 1 : 0)
-                        .allowsHitTesting(store.panelPage == .stash)
-                        .accessibilityHidden(store.panelPage != .stash)
-                    shelfPage
-                        .opacity(store.panelPage == .shelf ? 1 : 0)
-                        .allowsHitTesting(store.panelPage == .shelf)
-                        .accessibilityHidden(store.panelPage != .shelf)
+                GeometryReader { panel in
+                    ZStack {
+                        stashPage(width: panel.size.width)
+                            .opacity(store.panelPage == .stash ? 1 : 0)
+                            .allowsHitTesting(store.panelPage == .stash)
+                            .accessibilityHidden(store.panelPage != .stash)
+                        shelfPage(width: panel.size.width)
+                            .opacity(store.panelPage == .shelf ? 1 : 0)
+                            .allowsHitTesting(store.panelPage == .shelf)
+                            .accessibilityHidden(store.panelPage != .shelf)
+                    }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: store.panelPage)
                 }
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: store.panelPage)
             }
+            .blur(radius: store.previewNoteID == nil || reduceMotion ? 0 : 4)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: store.previewNoteID)
             .allowsHitTesting(store.previewNoteID == nil)
             .accessibilityHidden(store.previewNoteID != nil)
 
-            if let id = store.previewNoteID, let note = store.note(for: id) {
-                CardPreview(note: note, imageURL: store.imageURL(for: note), onClose: store.closePreview)
-            } else if store.isActionPaletteOpen {
+            if store.isActionPaletteOpen {
                 actionPaletteOverlay
                     .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .bottom)))
             }
         }
+        .overlayPreferenceValue(CardBounds<PreviewAnchor>.self) { bounds in
+            GeometryReader { proxy in
+                ZStack {
+                    if let id = store.previewNoteID, let note = store.note(for: id) {
+                        CardPreview(note: note, imageURL: store.imageURL(for: note), onClose: store.closePreview)
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                            .transition(.preview(from: bounds[id].map { proxy[$0] }, in: proxy.size, reduced: reduceMotion))
+                    }
+                }
+                .animation(reduceMotion ? nil : .spring(duration: 0.28, bounce: 0.04), value: store.previewNoteID)
+            }
+            .allowsHitTesting(store.previewNoteID != nil)
+        }
+        .onChange(of: store.selectedNoteIDs) { before, after in
+            if after.count > 1 && after.count > before.count { haptic() }
+        }
+        .onChange(of: store.actionFeedbackID) { haptic() }
         .onChange(of: store.completingNotes) { before, after in
             for (id, date) in after where before[id] != date {
                 animateCompletion(id, updatedAt: date)
@@ -104,10 +122,20 @@ struct ContentView: View {
 
     // MARK: - Stash and Shelf Pages
 
-    private var stashPage: some View {
-        VStack(spacing: 0) {
+    private func haptic() {
+        guard !reduceMotion else { return }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+    }
+
+    private var arrival: AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 38)).combined(with: .scale(scale: 0.94, anchor: .bottom))
+    }
+
+    private func stashPage(width: CGFloat) -> some View {
+        let numbers = store.selectionNumbers
+        return VStack(spacing: 0) {
             ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
+                QueueScrollView(focus: store.editingNoteID ?? store.keyboardFocusedNoteID) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(displayedNotes) { note in
                             let completion = isCompleting(note)
@@ -117,6 +145,7 @@ struct ContentView: View {
                                     note: note,
                                     imageURL: store.imageURL(for: note),
                                     isSelected: store.selectedNoteIDs.contains(note.id),
+                                    selectionNumber: numbers[note.id],
                                     isFocused: (store.editingNoteID ?? store.keyboardFocusedNoteID) == note.id,
                                     isExpanded: store.expandedNoteIDs.contains(note.id),
                                     isEditing: store.editingNoteID == note.id,
@@ -148,7 +177,7 @@ struct ContentView: View {
                             .animation(.easeInOut(duration: 0.12).delay(0.18), value: isFading && !reduceMotion)
                             .allowsHitTesting(!completion)
                             .accessibilityHidden(completion)
-                            .transition(.identity)
+                            .transition(.asymmetric(insertion: arrival, removal: .opacity))
                             .id(note.id)
                         }
                         if displayedNotes.isEmpty {
@@ -162,24 +191,28 @@ struct ContentView: View {
                             .onTapGesture { store.clearSelection() }
                             .id(StashScrollTarget.end)
                     }
-                    .padding(.horizontal, QueueLayout.horizontalInset)
-                    .padding(.top, 6)
-                    .padding(.bottom, 4)
+                    .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.06), value: store.document.notes.count)
                 }
+                .overlayPreferenceValue(CardBounds<RowAnchor>.self) { bounds in
+                    if !reduceMotion && !numbers.isEmpty {
+                        CopyFlight(trigger: store.copyFeedbackID, selection: numbers, bounds: bounds)
+                    }
+                }
+                .offset(x: store.panelPage == .stash || reduceMotion ? 0 : -width)
                 .onChange(of: store.stashScrollToEndRequestID, initial: true) { _, _ in
                     proxy.scrollTo(StashScrollTarget.end, anchor: .bottom)
                 }
                 .onChange(of: store.document.notes.count) { before, after in
                     guard after > before, store.previewNoteID == nil else { return }
                     if let lastID = store.orderedVisibleNoteIDs.last {
-                        withAnimation(.easeOut(duration: 0.18)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                             proxy.scrollTo(lastID, anchor: .bottom)
                         }
                     }
                 }
                 .onChange(of: store.keyboardFocusedNoteID) { _, newID in
                     if let id = newID {
-                        withAnimation(.easeOut(duration: 0.14)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                             proxy.scrollTo(id)
                         }
                     }
@@ -202,7 +235,7 @@ struct ContentView: View {
         }
     }
 
-    private var shelfPage: some View {
+    private func shelfPage(width: CGFloat) -> some View {
         VStack(spacing: 0) {
             if store.visibleTodos.isEmpty {
                 Text("Shelf is empty")
@@ -210,15 +243,15 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 40)
+                    .offset(x: store.panelPage == .shelf || reduceMotion ? 0 : width)
                 Spacer(minLength: 0)
             } else {
                 ScrollViewReader { todoProxy in
-                    ScrollView(.vertical, showsIndicators: false) {
+                    QueueScrollView(focus: store.editingTodoID ?? store.keyboardFocusedTodoID) {
                         LazyVStack(alignment: .leading, spacing: QueueLayout.rowSpacing) {
                             ForEach(store.visibleTodos) { todo in
                                 TodoRowView(
                                     todo: todo,
-                                    isFocused: (store.editingTodoID ?? store.keyboardFocusedTodoID) == todo.id,
                                     isEditing: store.editingTodoID == todo.id,
                                     editDraft: $todoEditDraft,
                                     onToggleDone: {
@@ -248,16 +281,16 @@ struct ContentView: View {
                                         if store.deleteTodo(todo.id) { onRequestPanelFocus() }
                                     }
                                 )
+                                .transition(.asymmetric(insertion: arrival, removal: .opacity))
                                 .id(todo.id)
                             }
                         }
-                        .padding(.horizontal, QueueLayout.horizontalInset)
-                        .padding(.top, 6)
-                        .padding(.bottom, 4)
+                        .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.06), value: store.visibleTodos.count)
                     }
+                    .offset(x: store.panelPage == .shelf || reduceMotion ? 0 : width)
                     .onChange(of: store.keyboardFocusedTodoID) { _, newID in
                         if let id = newID {
-                            withAnimation(.easeOut(duration: 0.14)) {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                                 todoProxy.scrollTo(id, anchor: .center)
                             }
                         }
@@ -571,25 +604,23 @@ private struct CompletingRowLayout: Layout {
     }
 }
 
+// Honor explicit Markdown and preserve plain text without guessing its source or purpose.
+private func queueTypography(_ text: String) -> AttributedString {
+    var result = MarkdownHelper.attributedString(for: text)
+    for run in result.runs where run.inlinePresentationIntent?.contains(.code) == true {
+        result[run.range].font = .system(size: 12.5, design: .monospaced)
+    }
+    return result
+}
+
 private struct QueueCardSurface: ViewModifier {
-    let isFocused: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
+    let id: UUID
 
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: .infinity, minHeight: 17, alignment: .topLeading)
             .padding(12)
-            .background {
-                if isFocused {
-                    QueueLayout.rowShape
-                        .fill(QueueLayout.surface(colorScheme))
-                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.25 : 0.075), radius: 5, y: 2)
-                    if contrast == .increased {
-                        QueueLayout.rowShape.strokeBorder(Color.primary, lineWidth: 1.5)
-                    }
-                }
-            }
+            .cardBounds(id, for: RowAnchor.self)
             .contentShape(QueueLayout.rowShape)
     }
 }
@@ -598,6 +629,7 @@ private struct NoteCardView: View {
     let note: StashNote
     let imageURL: URL?
     let isSelected: Bool
+    let selectionNumber: Int?
     let isFocused: Bool
     let isExpanded: Bool
     let isEditing: Bool
@@ -610,6 +642,7 @@ private struct NoteCardView: View {
     let onCancelEdit: () -> Void
 
     @FocusState private var inlineFocused: Bool
+    @State private var isHovered = false
     @State private var visibleHeight: CGFloat = 0
     @State private var measuredHeight: CGFloat = 0
 
@@ -639,14 +672,27 @@ private struct NoteCardView: View {
                 onSelect(NSApp.currentEvent?.modifierFlags ?? [])
             } label: {
                 let isChecked = isSelected || isCompleting
-                Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(isChecked ? Color.accentColor : Color.primary.opacity(0.28))
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
+                Group {
+                    if let number = selectionNumber {
+                        Text(String(number))
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                            .minimumScaleFactor(0.5)
+                            .lineLimit(1)
+                            .foregroundStyle(.white)
+                            .frame(width: 15, height: 15)
+                            .background(Color.accentColor, in: Circle())
+                    } else {
+                        Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(isChecked ? Color.accentColor : Color.primary.opacity(0.28))
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isSelected ? "Deselect card" : "Select card")
+            .accessibilityValue(selectionNumber.map { "Copy position \($0)" } ?? "")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             .padding(.leading, 9)
             .padding(.top, 8.5)
@@ -666,8 +712,12 @@ private struct NoteCardView: View {
                 .accessibilityLabel("Preview card")
                 .padding(.leading, 9)
                 .padding(.top, 33)
+                .opacity(isHovered || isFocused ? 1 : 0)
+                .allowsHitTesting(isHovered || isFocused)
             }
         }
+        .onHover { isHovered = $0 }
+        .accessibilityAction(named: "Preview") { if !isEditing { onPreview() } }
     }
 
     private var cardContent: some View {
@@ -690,14 +740,16 @@ private struct NoteCardView: View {
             } else {
                 VStack(alignment: .leading, spacing: 7) {
                     if !note.content.isEmpty {
-                        let text = Text(MarkdownHelper.attributedString(for: note.content))
+                        let text = Text(queueTypography(note.content))
                             .font(.system(size: 13))
+                            .monospacedDigit()
                             .lineSpacing(2.5)
                         text
                             .foregroundStyle(showsCompletedStyle ? .secondary : .primary)
                             .strikethrough(showsCompletedStyle, color: .secondary)
                             .lineLimit(isExpanded ? nil : 3)
                             .truncationMode(.tail)
+                            .cardBounds(note.id, for: PreviewAnchor.self)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
@@ -714,20 +766,22 @@ private struct NoteCardView: View {
                         Image(nsImage: nsImage)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
-                            .frame(maxWidth: .infinity, maxHeight: isExpanded ? 260 : 116, alignment: .leading)
+                            .frame(maxHeight: isExpanded ? 260 : 116)
+                            .cardBounds(note.id, for: PreviewAnchor.self)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .stroke(Color.primary.opacity(0.08), lineWidth: 0.5)
                             )
                             .opacity(showsCompletedStyle ? 0.55 : 1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: imageURL == nil ? nil : 38, alignment: .leading)
             }
         }
         .padding(.leading, 27)
-        .modifier(QueueCardSurface(isFocused: isFocused))
+        .modifier(QueueCardSurface(id: note.id))
     }
 }
 
@@ -769,15 +823,6 @@ private struct CardPreview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
             }
-            Divider()
-            HStack {
-                if let source = note.sourceApp { Text(source).lineLimit(1) }
-                Spacer()
-                Text(note.createdAt.formatted(date: .abbreviated, time: .shortened))
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-            .padding(16)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -815,7 +860,6 @@ private struct CompletionButton: View {
 
 private struct TodoRowView: View {
     let todo: StashTodo
-    let isFocused: Bool
     let isEditing: Bool
     @Binding var editDraft: String
 
@@ -849,7 +893,7 @@ private struct TodoRowView: View {
                         inlineFocused = true
                     }
             } else {
-                Text(MarkdownHelper.attributedString(for: todo.title))
+                Text(queueTypography(todo.title))
                     .font(.system(size: 13))
                     .lineSpacing(2.5)
                     .foregroundStyle(todo.isDone ? .secondary : .primary)
@@ -862,7 +906,7 @@ private struct TodoRowView: View {
                     }
             }
         }
-        .modifier(QueueCardSurface(isFocused: isFocused))
+        .modifier(QueueCardSurface(id: todo.id))
         .contextMenu {
             Button("Move to Stash") { onMoveToStash() }
             Button("Copy") { onCopy() }

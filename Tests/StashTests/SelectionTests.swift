@@ -142,6 +142,33 @@ struct SelectionTests {
         #expect(store.selectedNoteIDs == [first.id, last.id])
     }
 
+    @Test func numbersMatchCopyOrderAndCopiesKeepTheCards() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let first = try #require(store.appendNote(content: "First", sourceApp: nil))
+        _ = store.appendNote(content: "Skipped", sourceApp: nil)
+        let last = try #require(store.appendNote(content: "Last", sourceApp: nil))
+        let before = store.document
+        store.selectNote(last.id)
+        #expect(store.selectionNumbers.isEmpty)
+        store.selectNote(first.id, additive: true)
+        #expect(store.selectionNumbers == [first.id: 1, last.id: 2])
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        store.copyNotes(asList: false, to: board)
+        #expect(board.string(forType: .string) == "First\n\nLast")
+        store.copyNotes(asList: true, to: board)
+        #expect(board.string(forType: .string) == "1. First\n2. Last")
+        #expect(store.copyFeedbackID == 2)
+        #expect(store.document == before)
+        #expect(store.selectedNoteIDs == [first.id, last.id])
+        #expect(store.keyboardFocusedNoteID == first.id)
+        store.selectNote(first.id, additive: true)
+        #expect(store.selectionNumbers.isEmpty)
+    }
+
     @Test func copyWritesTextAndImagesAsOneRichPayload() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -170,6 +197,8 @@ struct SelectionTests {
             }
         }
         #expect(images == [png, png])
+        #expect(store.document.notes == [first, second, third])
+        #expect(store.selectedNoteIDs == [first.id, second.id, third.id])
     }
 
     @Test func menuOffersUnifiedCopyAndKeepsUnsupportedInsertOut() throws {
@@ -186,6 +215,10 @@ struct SelectionTests {
         #expect(!actions.contains("note.copyList"))
         #expect(actions.contains("note.copy"))
         #expect(!actions.contains("note.popInsert"))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        store.copyNotes(asList: false, to: board)
+        #expect(store.copyFeedbackID == 0)
         #expect(store.document.notes.count == 2)
     }
 }

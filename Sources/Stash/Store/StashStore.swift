@@ -22,6 +22,8 @@ final class StashStore {
     var isPageHeaderFocused: Bool = false
     var expandedNoteIDs: Set<UUID> = []
     var editingNoteID: UUID?
+    private(set) var copyFeedbackID = 0
+    private(set) var actionFeedbackID = 0
     private(set) var previewNoteID: UUID?
     private(set) var removedNotes: [StashNote]?
     var pasteTargetName: String?
@@ -186,6 +188,7 @@ final class StashStore {
             flashStatus("Failed to update shelf item")
             return
         }
+        actionFeedbackID += 1
     }
 
     func updateTodo(id: UUID, title: String) {
@@ -663,6 +666,13 @@ final class StashStore {
         document.notes.first(where: { $0.id == id })
     }
 
+    var selectionNumbers: [UUID: Int] {
+        guard selectedNoteIDs.count > 1 else { return [:] }
+        let notes = selectedNotesInOrder()
+        guard notes.count > 1 else { return [:] }
+        return Dictionary(notes.enumerated().map { ($0.element.id, $0.offset + 1) }, uniquingKeysWith: min)
+    }
+
     func selectedNotesInOrder() -> [StashNote] {
         visibleNotes.filter { selectedNoteIDs.contains($0.id) }
     }
@@ -728,6 +738,7 @@ final class StashStore {
         guard !item.types.isEmpty else { return }
         pasteboard.clearContents()
         let copied = pasteboard.writeObjects([item])
+        if copied { copyFeedbackID += 1 }
         flashStatus(copied ? "Copied" : "Couldn't copy cards")
     }
 
@@ -748,6 +759,7 @@ final class StashStore {
             return
         }
 
+        actionFeedbackID += 1
         if newValue && !showCompleted {
             for note in document.notes where ids.contains(note.id) {
                 completingNotes[note.id] = note.updatedAt
@@ -886,6 +898,7 @@ final class StashStore {
         if let id = keyboardFocusedTodoID, !document.todos.contains(where: { $0.id == id }) {
             keyboardFocusedTodoID = nil
         }
+        actionFeedbackID += 1
         flashStatus("Undone")
         return true
     }
