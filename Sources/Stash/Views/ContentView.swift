@@ -18,10 +18,9 @@ struct ContentView: View {
     var onRequestPanelFocus: () -> Void
     var onInsertNote: (UUID) -> Void
     var onExecuteActionItem: (String) -> Void
+    var borderStyle: PanelBorder.Style = .hairline
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.pixelLength) private var pixelLength
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var pageIndicator
     @State private var fadingNotes: Set<UUID> = []
@@ -118,13 +117,7 @@ struct ContentView: View {
                 todoEditDraft = todo.title
             }
         }
-        .overlay {
-            // Clip the centered stroke with the panel so one pixel stays inside the same curve.
-            panelShape
-                .stroke(EatyInk.ink.opacity(contrast == .increased ? 0.85 : 0.46), lineWidth: 2 * pixelLength)
-                .allowsHitTesting(false)
-        }
-        .clipShape(panelShape)
+        .modifier(PanelBorder(shape: panelShape, style: borderStyle))
         .tint(EatyInk.ink)
     }
 
