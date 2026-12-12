@@ -3,7 +3,12 @@ import SwiftUI
 
 private enum QueueLayout {
     static let horizontalInset: CGFloat = 12
-    static let rowSpacing: CGFloat = 8
+    static let rowSpacing: CGFloat = 3
+    static let rowShape = RoundedRectangle(cornerRadius: 17, style: .continuous)
+
+    static func surface(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(white: 0.21) : .white
+    }
 }
 
 private enum StashScrollTarget {
@@ -40,12 +45,11 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow)
-                .overlay(
-                    (colorScheme == .dark
-                        ? Color.black.opacity(0.28)
-                        : Color.white.opacity(0.42))
-                )
+            if colorScheme == .dark {
+                Color(white: 0.117)
+            } else {
+                Color(red: 0.934, green: 0.94, blue: 0.956)
+            }
 
             VStack(spacing: 0) {
                 pageTabs
@@ -89,7 +93,7 @@ struct ContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(
+                .strokeBorder(
                     colorScheme == .dark
                         ? Color.white.opacity(0.14)
                         : Color.black.opacity(0.1),
@@ -113,7 +117,7 @@ struct ContentView: View {
                                     note: note,
                                     imageURL: store.imageURL(for: note),
                                     isSelected: store.selectedNoteIDs.contains(note.id),
-                                    isKeyboardFocused: store.keyboardFocusedNoteID == note.id,
+                                    isFocused: (store.editingNoteID ?? store.keyboardFocusedNoteID) == note.id,
                                     isExpanded: store.expandedNoteIDs.contains(note.id),
                                     isEditing: store.editingNoteID == note.id,
                                     isCompleting: completion,
@@ -139,7 +143,8 @@ struct ContentView: View {
                                 .opacity(isFading ? 0 : 1)
                                 .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.30), value: isFading)
                             }
-                            .clipped()
+                            // Clip collapsing rows without cutting off the focused row’s shadow.
+                            .clipShape(Rectangle().inset(by: completion ? 0 : -QueueLayout.horizontalInset))
                             .animation(.easeInOut(duration: 0.12).delay(0.18), value: isFading && !reduceMotion)
                             .allowsHitTesting(!completion)
                             .accessibilityHidden(completion)
@@ -213,7 +218,7 @@ struct ContentView: View {
                             ForEach(store.visibleTodos) { todo in
                                 TodoRowView(
                                     todo: todo,
-                                    isFocused: store.keyboardFocusedTodoID == todo.id,
+                                    isFocused: (store.editingTodoID ?? store.keyboardFocusedTodoID) == todo.id,
                                     isEditing: store.editingTodoID == todo.id,
                                     editDraft: $todoEditDraft,
                                     onToggleDone: {
@@ -274,21 +279,9 @@ struct ContentView: View {
     }
 
     private var pageTabs: some View {
-        let tabWidth: CGFloat = 64
-
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             pageTab("Stash", page: .stash)
-                .frame(width: tabWidth)
             pageTab("Shelf", page: .shelf)
-                .frame(width: tabWidth)
-        }
-        .overlay(alignment: .bottomLeading) {
-            Capsule()
-                .fill(Color.accentColor)
-                .frame(width: tabWidth - 16, height: 2)
-                .offset(x: 8 + (store.panelPage == .shelf ? tabWidth : 0))
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: store.panelPage)
-                .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .trailing) {
@@ -315,8 +308,8 @@ struct ContentView: View {
             }
         }
         .padding(.horizontal, QueueLayout.horizontalInset)
-        .padding(.top, 12)
-        .padding(.bottom, 6)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
     }
 
     private func pageTab(_ title: String, page: StashStore.PanelPage) -> some View {
@@ -326,9 +319,9 @@ struct ContentView: View {
             store.showPage(page)
         } label: {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
                 .foregroundStyle(isSelected ? Color.primary : .secondary)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 11)
                 .frame(height: 28)
                 .contentShape(Rectangle())
         }
@@ -476,7 +469,8 @@ struct ContentView: View {
         onFocus: @escaping () -> Void,
         onSubmit: @escaping () -> Void
     ) -> some View {
-        HStack(alignment: .top, spacing: 9) {
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        return HStack(alignment: .top, spacing: 9) {
             Image(systemName: "plus")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -494,25 +488,15 @@ struct ContentView: View {
             )
             .frame(height: height.wrappedValue)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(
-                    colorScheme == .dark
-                        ? Color.white.opacity(0.11)
-                        : Color.white.opacity(0.88)
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(
-                    isFocused.wrappedValue
-                        ? Color.accentColor.opacity(0.85)
-                        : Color.primary.opacity(0.08),
-                    lineWidth: isFocused.wrappedValue ? 1.75 : 0.75
-                )
-        )
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9.5)
+        .background(QueueLayout.surface(colorScheme), in: shape)
+        .overlay {
+            if isFocused.wrappedValue {
+                shape.strokeBorder(Color.accentColor.opacity(0.85), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
         .shadow(
             color: isFocused.wrappedValue ? Color.accentColor.opacity(0.16) : .clear,
             radius: 3,
@@ -589,39 +573,24 @@ private struct CompletingRowLayout: Layout {
 
 private struct QueueCardSurface: ViewModifier {
     let isFocused: Bool
-    let isDone: Bool
-    var isShelf = false
-    var isSelected = false
-
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let neutral = colorScheme == .dark
-            ? Color.white.opacity(isDone ? 0.05 : 0.09)
-            : Color.white.opacity(isDone ? 0.55 : 0.88)
-
         content
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 17, alignment: .topLeading)
+            .padding(12)
             .background {
-                shape.fill(neutral)
-                    .overlay {
-                        if isSelected {
-                            shape.fill(Color.accentColor.opacity(colorScheme == .dark ? 0.19 : 0.09))
-                        } else if isShelf {
-                            shape.fill(Color.indigo.opacity(isDone ? 0.04 : 0.08))
-                        }
+                if isFocused {
+                    QueueLayout.rowShape
+                        .fill(QueueLayout.surface(colorScheme))
+                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.25 : 0.075), radius: 5, y: 2)
+                    if contrast == .increased {
+                        QueueLayout.rowShape.strokeBorder(Color.primary, lineWidth: 1.5)
                     }
+                }
             }
-            .overlay {
-                shape.strokeBorder(
-                    isFocused ? Color.accentColor : Color.primary.opacity(0.06),
-                    lineWidth: isFocused ? 2 : 0.5
-                )
-                .allowsHitTesting(false)
-            }
+            .contentShape(QueueLayout.rowShape)
     }
 }
 
@@ -629,7 +598,7 @@ private struct NoteCardView: View {
     let note: StashNote
     let imageURL: URL?
     let isSelected: Bool
-    let isKeyboardFocused: Bool
+    let isFocused: Bool
     let isExpanded: Bool
     let isEditing: Bool
     let isCompleting: Bool
@@ -660,7 +629,6 @@ private struct NoteCardView: View {
                     }
                 } label: {
                     cardContent
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Pastes and removes this card, or copies and keeps it if there is no input")
@@ -671,17 +639,17 @@ private struct NoteCardView: View {
                 onSelect(NSApp.currentEvent?.modifierFlags ?? [])
             } label: {
                 let isChecked = isSelected || isCompleting
-                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(isChecked ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(isChecked ? Color.accentColor : Color.primary.opacity(0.28))
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isSelected ? "Deselect card" : "Select card")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
-            .padding(.leading, 6)
-            .padding(.top, 7)
+            .padding(.leading, 9)
+            .padding(.top, 8.5)
             .disabled(isEditing)
         }
         .overlay(alignment: .topLeading) {
@@ -696,8 +664,8 @@ private struct NoteCardView: View {
                 .foregroundStyle(.secondary)
                 .help("Preview (Space)")
                 .accessibilityLabel("Preview card")
-                .padding(.leading, 6)
-                .padding(.top, 32)
+                .padding(.leading, 9)
+                .padding(.top, 33)
             }
         }
     }
@@ -758,8 +726,8 @@ private struct NoteCardView: View {
                 .frame(maxWidth: .infinity, minHeight: imageURL == nil ? nil : 38, alignment: .leading)
             }
         }
-        .padding(.leading, 22)
-        .modifier(QueueCardSurface(isFocused: isKeyboardFocused, isDone: showsCompletedStyle, isSelected: isSelected))
+        .padding(.leading, 27)
+        .modifier(QueueCardSurface(isFocused: isFocused))
     }
 }
 
@@ -894,7 +862,7 @@ private struct TodoRowView: View {
                     }
             }
         }
-        .modifier(QueueCardSurface(isFocused: isFocused, isDone: todo.isDone, isShelf: true))
+        .modifier(QueueCardSurface(isFocused: isFocused))
         .contextMenu {
             Button("Move to Stash") { onMoveToStash() }
             Button("Copy") { onCopy() }
