@@ -4,6 +4,34 @@ import Testing
 
 @MainActor
 struct PageNavigationTests {
+    @Test func clipsAndTasksDescribeTheSameDestinationsAcrossActionsAndFeedback() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        func title(_ id: String) -> String? {
+            store.currentActionPaletteItems(targetAppName: nil).first { $0.id == id }?.title
+        }
+
+        let clip = try #require(store.appendNote(content: "Test the shortcuts", sourceApp: nil))
+        #expect(store.panelPage.title == "Clips")
+        #expect(title("panel.toggleTodo") == "Open Tasks")
+        store.selectNote(clip.id)
+        #expect(title("note.moveToTodo") == "Move to Tasks")
+        #expect(store.moveNotesToShelf([clip.id]))
+        #expect(store.statusBanner == "Moved to Tasks · ⌘Z")
+
+        store.showPage(.shelf)
+        #expect(store.panelPage.title == "Tasks")
+        #expect(title("panel.toggleTodo") == "Open Clips")
+        #expect(store.moveKeyboardFocus(up: false, fromComposer: false))
+        #expect(title("todo.moveToStash") == "Move to Clips")
+        let taskID = try #require(store.keyboardFocusedTodoID)
+        #expect(store.moveTodoToStash(taskID))
+        #expect(store.statusBanner == "Moved to Clips · ⌘Z")
+        #expect(store.document.notes.map(\.content) == [clip.content])
+        #expect(store.document.todos.isEmpty)
+    }
+
     @Test func shelfNavigationStaysOnShelfAndPreservesDrafts() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

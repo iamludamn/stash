@@ -40,7 +40,7 @@ final class AnnotateCanvas: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Insets reserved for floating top toolbar and bottom glass panel.
+    /// Insets reserved for floating top toolbar and caption panel.
     var insets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0) {
         didSet { needsDisplay = true }
     }
@@ -67,9 +67,7 @@ final class AnnotateCanvas: NSView {
 
     private let cornerRadius: CGFloat = 12
     private static let backdrop = NSColor(name: nil) { ap in
-        ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 0.10, alpha: 1)
-            : NSColor(white: 0.90, alpha: 1)
+        ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? EatyInk.cocoa : EatyInk.cream
     }
     private var lineWidth: CGFloat { max(4, iw / 300) }
 
@@ -451,7 +449,8 @@ private final class AnnotationPaper: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        layer?.backgroundColor = (dark ? EatyInk.darkPaper : EatyInk.lightPaper).cgColor
         layer?.borderColor = NSColor.labelColor.cgColor
     }
 
@@ -695,12 +694,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         copyBtn.action = #selector(copyOnly)
         copyBtn.image = AnnotateUI.symbol("doc.on.doc", 13)
         copyBtn.imagePosition = .imageLeading
-        if #available(macOS 26, *) {
-            copyBtn.bezelStyle = .glass
-            copyBtn.borderShape = .capsule
-        } else {
-            copyBtn.bezelStyle = .rounded
-        }
+        copyBtn.bezelStyle = .rounded
         copyBtn.controlSize = .large
         copyBtn.translatesAutoresizingMaskIntoConstraints = false
 
@@ -712,13 +706,8 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         stashBtn.imagePosition = .imageLeading
         stashBtn.toolTip = "存入 Eaty  ⌘↵"
         stashBtn.bezelColor = .labelColor
-        if #available(macOS 26, *) {
-            stashBtn.bezelStyle = .glass
-            stashBtn.borderShape = .capsule
-            stashBtn.tintProminence = .primary
-        } else {
-            stashBtn.bezelStyle = .rounded
-        }
+        stashBtn.bezelStyle = .rounded
+        if #available(macOS 26, *) { stashBtn.tintProminence = .primary }
         stashBtn.controlSize = .large
         stashBtn.translatesAutoresizingMaskIntoConstraints = false
 

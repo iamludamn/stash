@@ -4,7 +4,7 @@
 
 **Just Shift It.**
 
-Eaty is a local-first macOS scratchpad. Capture the text or screenshot you want to come back to, then reuse it from a floating panel. Keep longer-lived items in Shelf.
+Eaty is a local-first macOS scratchpad. Collect text, prompts and screenshots in **Clips** to paste later. Keep work you want to check off in **Tasks**.
 
 ## Build and run
 
@@ -25,14 +25,15 @@ The build script accepts an optional destination as its second argument. It uses
 - Double-tap **Right Shift** to show or hide the panel. The composer is focused when the shortcut opens Eaty. Right-click the menu bar icon and choose **Settings…** to customize either global shortcut.
 - Use **↑** or **↓** to focus a card. The raised row marks the single card **Return** will use. The footer shows the expected destination. Eaty pastes the card into the original input and removes it, or copies and keeps it if no editable input is available. Clicking a card's body uses just that card.
 - Press **Space** on a focused card to preview the full text and screenshot. Hover over or focus a card with clipped text or an image to reveal the preview button. Browse adjacent visible cards with **↑** and **↓**. Press **Space** or **Esc** to return to the original selection and focus.
-- A checkmark shows a single selection. When you select multiple cards, the circles show their copy order from top to bottom. Click a circle to toggle selection, or **Shift-click** to select a range. Press **⌘K** for actions on the selection.
+- Choose **Move to Tasks** in **⌘K** to turn a text clip into a task. For a screenshot, **Copy Caption to Tasks** keeps the image in Clips. Check the square beside a task to complete it, or use **Move to Clips** to send its text back.
+- A checkmark in a circle shows a single selection. When you select multiple cards, the circles show their copy order from top to bottom. Click a circle to toggle selection, or **Shift-click** to select a range. Press **⌘K** for actions on the selection.
 - Hold **⌘** alone for 0.4 seconds in the focused panel to see available shortcuts. Release it to hide the hints. **⌘K** lists shortcuts beside the corresponding actions.
-- With the list focused, **⌘E** edits one selected card or a focused Shelf item. **⌘A** selects all visible Eaty cards. Text fields keep their normal editing shortcuts.
-- **⌘⌫** deletes the selection or the focused Shelf item and advances to the next row, falling back to the previous row at the end. Holding the keys deletes only once. **⌘Z** restores the whole batch.
+- With the list focused, **⌘E** edits one selected card or a focused task. **⌘A** selects all visible clips. Text fields keep their normal editing shortcuts.
+- **⌘⌫** deletes the selection or the focused task and advances to the next row, falling back to the previous row at the end. Holding the keys deletes only once. **⌘Z** restores the whole batch.
 - **Esc** cancels the current edit, closes the preview or action menu, or reduces a multiple selection to the focused card. Press it again with no active layer to dismiss the panel.
-- Click the clock in Eaty or choose **Recently Removed** from **⌘K** to recover one of the last 20 deleted or pasted-and-removed cards, even after restarting. Choose a card and press **Return** to restore it to the end of Eaty. This leaves the external app unchanged.
-- Use **⌘↑** or **⌘↓** to move and add cards to the selection. Reversing direction retraces those steps and removes cards added along the way. **⌘Return** toggles the focused card without moving focus, so you can skip cards as you go. **Shift–↑** and **Shift–↓** select a range. **⌘C** or **Copy** in the action menu copies the selected cards together and keeps them in Eaty. Editors that accept rich text attachments can paste the text and images together. Plain-text fields receive the text.
-- Switch between **Eaty** and **Shelf** with **←** and **→**, the tabs at the top, or **⌘1** and **⌘2**. In a composer with text, **←** and **→** move the cursor. Press **↑** from the composer to focus the last card, and press **↓** from the last card to return to the composer. Press **⌘K** for contextual actions or **⌘Z** to undo a recent change.
+- Click the clock in Clips or choose **Recently Removed** from **⌘K** to recover one of the last 20 deleted or pasted-and-removed cards, even after restarting. Choose a card and press **Return** to restore it to the end of Clips. This leaves the external app unchanged.
+- Use **⌘↑** or **⌘↓** to move and add cards to the selection. Reversing direction retraces those steps and removes cards added along the way. **⌘Return** toggles the focused card without moving focus, so you can skip cards as you go. **Shift–↑** and **Shift–↓** select a range. **⌘C** or **Copy** in the action menu copies the selected cards together and keeps them in Clips. Editors that accept rich text attachments can paste the text and images together. Plain-text fields receive the text.
+- Switch between **Clips** and **Tasks** with **←** and **→**, the tabs at the top, or **⌘1** and **⌘2**. In a composer with text, **←** and **→** move the cursor. Press **↑** from the composer to focus the last card, and press **↓** from the last card to return to the composer. Press **⌘K** for contextual actions or **⌘Z** to undo a recent change.
 
 ## Permissions and storage
 

@@ -105,7 +105,7 @@ enum MarkdownHelper {
         var blocks: [String] = []
 
         if !document.todos.isEmpty {
-            var todoLines = ["## Shelf"]
+            var todoLines = ["## Tasks"]
             for todo in document.todos {
                 let box = todo.isDone ? "[x]" : "[ ]"
                 let flattened = todo.title.replacingOccurrences(of: "\n", with: "\n  ")
@@ -115,7 +115,7 @@ enum MarkdownHelper {
         }
 
         if !document.notes.isEmpty {
-            var noteLines: [String] = document.todos.isEmpty ? [] : ["## Eaty"]
+            var noteLines: [String] = document.todos.isEmpty ? [] : ["## Clips"]
             for note in document.notes {
                 let box = note.isDone ? "[x]" : "[ ]"
                 let flattened = note.content

@@ -28,15 +28,14 @@ struct ShortcutHints: View {
                 } else {
                     listHints
                 }
-                row(store.panelPage == .stash ? "Go to Shelf" : "Go to Eaty",
-                    store.panelPage == .stash ? "⌘2" : "⌘1")
+                row("Go to \(store.panelPage.other.title)", store.panelPage.other.shortcut)
                 row("Actions", "⌘K")
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(width: 234)
-        .background(QueueLayout.surface(scheme), in: QueueLayout.rowShape)
+        .background(EatyInk.paper(scheme), in: QueueLayout.rowShape)
         .overlay { QueueLayout.rowShape.strokeBorder(EatyInk.ink, lineWidth: 1.25) }
         .compositingGroup()
         .shadow(color: EatyInk.ink, radius: 0, x: 1, y: 2)

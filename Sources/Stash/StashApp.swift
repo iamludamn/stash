@@ -621,9 +621,9 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             switch outcome {
             case .inserted(let name):
                 if self.store.deleteNotes(payload.ids, action: "Inserted") {
-                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Removed from Eaty", event: .paste)
+                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Removed from Clips", event: .paste)
                 } else {
-                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Kept in Eaty")
+                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Kept in Clips")
                 }
             case .copiedWithoutInput:
                 self.panelController.showWithoutStealingFocus()

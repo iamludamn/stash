@@ -1,11 +1,25 @@
 import SwiftUI
 
 enum EatyInk {
-    static let ink = Color(nsColor: .labelColor)
     static let heading = Font.custom("IowanOldStyle-Black", size: 20)
+    // Shared by the SwiftUI panel and the AppKit annotation controls.
+    static let cream = NSColor(srgbRed: 1, green: 0.947, blue: 0.845, alpha: 1)
+    static let cocoa = NSColor(srgbRed: 0.155, green: 0.132, blue: 0.11, alpha: 1)
+
+    static let ink = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? cream : cocoa
+    })
+    static let secondaryInk = ink.opacity(0.72)
 
     static func page(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(white: 0.095) : .white
+        Color(nsColor: scheme == .dark ? cocoa : cream)
+    }
+
+    static let lightPaper = NSColor(srgbRed: 1, green: 0.988, blue: 0.946, alpha: 1)
+    static let darkPaper = NSColor(srgbRed: 0.245, green: 0.208, blue: 0.163, alpha: 1)
+
+    static func paper(_ scheme: ColorScheme) -> Color {
+        Color(nsColor: scheme == .dark ? darkPaper : lightPaper)
     }
 }
 
@@ -94,16 +108,18 @@ struct PenUnderline: Shape {
     }
 }
 
-/// One consistent check and copy-order badge for cards and Shelf items.
+/// Round badges indicate clip selection. Square checkboxes complete tasks.
 struct InkCheck: View {
     let checked: Bool
     var number: Int?
+    var isTask = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: isTask ? 4 : 8, style: .circular)
         ZStack {
             if checked || number != nil {
-                Circle().fill(EatyInk.ink)
+                shape.fill(EatyInk.ink)
                 Group {
                     if let number {
                         Text(String(number))
@@ -118,7 +134,7 @@ struct InkCheck: View {
                 }
                 .foregroundStyle(EatyInk.page(scheme))
             } else {
-                Circle().strokeBorder(EatyInk.ink.opacity(0.47), lineWidth: 1.35)
+                shape.strokeBorder(EatyInk.ink.opacity(0.55), lineWidth: 1.35)
             }
         }
         .frame(width: 16, height: 16)
@@ -150,7 +166,7 @@ struct CaptureKeys: View {
             .padding(.vertical, 5)
             .background {
                 let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-                shape.fill(EatyInk.page(scheme))
+                shape.fill(EatyInk.paper(scheme))
                     .overlay { shape.strokeBorder(EatyInk.ink, lineWidth: 1) }
                     .shadow(color: EatyInk.ink, radius: 0, y: 1.5)
             }
@@ -189,10 +205,10 @@ struct CaptureHUD: View {
             Text(text).font(.system(size: 13, weight: .semibold, design: .rounded))
         }
         .environment(\.colorScheme, .dark)
-        .foregroundStyle(.white)
+        .foregroundStyle(Color(nsColor: EatyInk.cream))
         .padding(.horizontal, 13)
         .padding(.vertical, 7)
-        .background(.black, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .background(Color(nsColor: EatyInk.cocoa), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 15, style: .continuous)
                 .strokeBorder(.white.opacity(0.33), lineWidth: 1)

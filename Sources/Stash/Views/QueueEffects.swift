@@ -66,31 +66,17 @@ struct QueueScrollView<Content: View>: View {
 private struct FocusSurface: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pointer: CGPoint?
 
     var body: some View {
         let shape = QueueLayout.rowShape
-        let dark = scheme == .dark
-        shape.fill(QueueLayout.surface(scheme))
+        let highContrast = contrast == .increased
+        shape.fill(EatyInk.paper(scheme))
             .overlay {
-                if contrast != .increased, !reduceMotion, let pointer {
-                    GeometryReader { proxy in
-                        let center = UnitPoint(x: pointer.x / max(1, proxy.size.width),
-                                               y: pointer.y / max(1, proxy.size.height))
-                        shape.fill(RadialGradient(colors: [dark ? .white.opacity(0.06) : .black.opacity(0.035), .clear],
-                                                  center: center, startRadius: 0, endRadius: 128))
-                    }
-                }
+                shape.strokeBorder(EatyInk.ink.opacity(highContrast ? 1 : 0.68),
+                                   lineWidth: highContrast ? 2 : 1)
             }
-            .overlay { shape.strokeBorder(EatyInk.ink, lineWidth: contrast == .increased ? 2 : 1.2) }
-            .compositingGroup()
-            .shadow(color: EatyInk.ink, radius: 0, x: 0.75, y: 1.75)
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let point): pointer = point
-                case .ended: pointer = nil
-                }
+            .background {
+                shape.fill(EatyInk.ink.opacity(0.26)).offset(y: 1.5)
             }
             .accessibilityHidden(true)
     }
@@ -125,7 +111,7 @@ struct CopyFlight: View {
                     .foregroundStyle(.secondary)
                 }
                 .frame(width: 32, height: 18)
-                .background(QueueLayout.surface(scheme), in: RoundedRectangle(cornerRadius: 5))
+                .background(EatyInk.paper(scheme), in: RoundedRectangle(cornerRadius: 5))
                 .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
                 .keyframeAnimator(initialValue: CGFloat.zero, trigger: trigger) { sheet, t in
                     sheet
