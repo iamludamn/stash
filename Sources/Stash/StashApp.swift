@@ -29,7 +29,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
         let rootView = ContentView(
             store: store,
-            captureShortcutLabel: { [hotkeyManager] in hotkeyManager.shortcutLabel(for: .smartCapture) },
+            hotkeys: hotkeyManager,
             onRequestTypingFocus: { [weak self] in
                 self?.capturePanelTarget()
                 self?.panelController.focusForKeyboard()
@@ -227,6 +227,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             _ = store.clearCompletedTodos()
         case "panel.copyAllMarkdown":
             store.copyAllAsMarkdown()
+        case "panel.settings":
+            showSettingsAction()
         case "panel.revealFiles":
             store.openStorageFolder()
         default:
@@ -243,11 +245,12 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handlePanelKeyEvent(_ event: NSEvent) -> Bool {
-        // Release always wins, even if a modifier or first responder changed mid-hold.
-        if event.type == .keyUp {
-            guard event.keyCode == 49, store.previewNoteID != nil else { return false }
+        // Release the preview even if the user lets go of a required modifier first.
+        if event.type == .keyUp || event.type == .flagsChanged {
+            guard store.previewNoteID != nil,
+                  hotkeyManager.shortcut(for: .preview)?.released(by: event) == true else { return false }
             store.closePreview()
-            return true
+            return event.type == .keyUp
         }
 
         // Never interfere with active IME composition (WeType / Apple Pinyin)
@@ -260,13 +263,13 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         let shiftHeld = event.modifierFlags.contains(.shift)
         let plain = mods.isEmpty && !shiftHeld
         let isVerticalArrow = event.keyCode == 126 || event.keyCode == 125
-        if store.previewNoteID != nil {
-            if plain && isVerticalArrow {
+        if store.previewNoteID != nil, let key = hotkeyManager.shortcut(for: .preview) {
+            if key.keyCode == event.keyCode { return true }
+            if key.matchesModifiers(event.modifierFlags) && isVerticalArrow {
                 store.stepPreview(up: event.keyCode == 126)
                 return true
             }
-            if event.keyCode == 49 { return true }
-            if plain && event.keyCode == 53 {
+            if event.keyCode == 53 {
                 if !event.isARepeat { store.closePreview() }
                 return true
             }
@@ -291,8 +294,13 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             }
         }
 
-        // Cmd+K toggles the contextual Action Palette (for focused Stash card, Todo item, or Panel)
-        if mods == .command && (event.keyCode == 40 || event.charactersIgnoringModifiers?.lowercased() == "k") {
+        if mods == .command && !shiftHeld && event.charactersIgnoringModifiers == "," {
+            if !event.isARepeat { showSettingsAction() }
+            return true
+        }
+
+        if hotkeyManager.matches(event, .actions) {
+            guard !event.isARepeat else { return true }
             if store.editingNoteID != nil || store.editingTodoID != nil {
                 return false
             }
@@ -353,48 +361,39 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         let addingToSelection = mods == .command && !shiftHeld && store.panelPage == .stash && isVerticalArrow
         let isReturn = event.keyCode == 36 || event.keyCode == 76
 
-        if event.keyCode == 49, mods.isEmpty, !shiftHeld,
-           !(panelController.panel.firstResponder is NSTextView),
-           let id = store.keyboardFocusedNoteID {
-            if !event.isARepeat { store.showPreview(id) }
+        let inEditor = panelController.panel.firstResponder is NSTextView
+        if !inEditor {
+            if hotkeyManager.matches(event, .preview), let id = store.keyboardFocusedNoteID {
+                if !event.isARepeat { store.showPreview(id) }
+                return true
+            }
+            if hotkeyManager.matches(event, .delete) {
+                if !event.isARepeat { store.deleteListSelection() }
+                return true
+            }
+            if hotkeyManager.matches(event, .edit) {
+                if !event.isARepeat {
+                    executeActionPaletteItem(store.panelPage == .stash ? "note.edit" : "todo.edit")
+                }
+                return true
+            }
+        }
+        if hotkeyManager.matches(event, .later) || hotkeyManager.matches(event, .keep) {
+            _ = changePanelPage(to: hotkeyManager.matches(event, .later) ? .stash : .shelf)
             return true
         }
 
-        if mods == .command && !shiftHeld {
-            if !(panelController.panel.firstResponder is NSTextView) {
-                if event.keyCode == 51 { // Command-Delete, never bare Backspace
-                    if !event.isARepeat { store.deleteListSelection() }
-                    return true
-                }
-                switch event.charactersIgnoringModifiers?.lowercased() {
-                case "a" where store.panelPage == .stash:
-                    if !event.isARepeat { store.selectAllVisibleNotes() }
-                    return true
-                case "e":
-                    if !event.isARepeat {
-                        executeActionPaletteItem(store.panelPage == .stash ? "note.edit" : "todo.edit")
-                    }
-                    return true
-                default:
-                    break
-                }
-            }
-            if isReturn, store.panelPage == .stash, store.keyboardFocusedNoteID != nil,
-               !(panelController.panel.firstResponder is NSTextView) {
+        if mods == .command && !shiftHeld && !inEditor && store.panelPage == .stash {
+            if isReturn, store.keyboardFocusedNoteID != nil {
                 if !event.isARepeat { store.toggleFocusedNoteSelection() }
                 return true
             }
-            switch event.charactersIgnoringModifiers {
-            case "c" where store.panelPage == .stash
-                && !(panelController.panel.firstResponder is NSTextView)
-                && !store.selectedNoteIDs.isEmpty:
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "a":
+                if !event.isARepeat { store.selectAllVisibleNotes() }
+                return true
+            case "c" where !store.selectedNoteIDs.isEmpty:
                 store.copyNotes(asList: false)
-                return true
-            case "1":
-                _ = changePanelPage(to: .stash)
-                return true
-            case "2":
-                _ = changePanelPage(to: .shelf)
                 return true
             default:
                 break
@@ -692,12 +691,12 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         bridge.snapshotExternalTargetIfExternal()
         if let event = NSApp.currentEvent, event.type == .rightMouseUp {
             let menu = NSMenu()
-            menu.addItem(withTitle: "Show / Hide Eaty", action: #selector(togglePanelAction), keyEquivalent: "")
+            menu.addItem(withTitle: "Show / Hide Eaty (\(hotkeyManager.shortcutLabel(for: .togglePanel)))", action: #selector(togglePanelAction), keyEquivalent: "")
             menu.addItem(withTitle: "Smart Capture (\(hotkeyManager.shortcutLabel(for: .smartCapture)))",
                          action: #selector(captureNowAction), keyEquivalent: "")
             menu.addItem(.separator())
-            menu.addItem(withTitle: "截取整个屏幕并批注", action: #selector(captureFullScreenAction), keyEquivalent: "")
-            menu.addItem(withTitle: "框选区域并批注", action: #selector(captureRegionAction), keyEquivalent: "")
+            menu.addItem(withTitle: "Capture Full Screen…", action: #selector(captureFullScreenAction), keyEquivalent: "")
+            menu.addItem(withTitle: "Capture Region…", action: #selector(captureRegionAction), keyEquivalent: "")
             menu.addItem(.separator())
             menu.addItem(withTitle: "Reveal Local File", action: #selector(revealFileAction), keyEquivalent: "")
             let settings = menu.addItem(withTitle: "Settings…", action: #selector(showSettingsAction), keyEquivalent: ",")
@@ -737,6 +736,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showSettingsAction() {
+        store.closeActionPalette()
         let window = shortcutSettingsWindow ?? ShortcutSettingsWindow(hotkeys: hotkeyManager)
         shortcutSettingsWindow = window
         NSApp.activate(ignoringOtherApps: true)

@@ -1,11 +1,16 @@
 import SwiftUI
 
+extension PanelPage {
+    var openAction: HotkeyAction { self == .stash ? .later : .keep }
+}
+
 extension StashActionItem {
-    var shortcut: String? {
+    @MainActor func shortcut(using hotkeys: GlobalHotkeyManager) -> String? {
         switch id {
         case "note.copy": "⌘C"
-        case "note.edit", "todo.edit": "⌘E"
-        case "note.delete", "todo.delete": "⌘⌫"
+        case "note.edit", "todo.edit": hotkeys.shortcutLabel(for: .edit)
+        case "note.delete", "todo.delete": hotkeys.shortcutLabel(for: .delete)
+        case "panel.settings": "⌘,"
         case "todo.toggleDone": "↩"
         default: nil
         }
@@ -14,6 +19,7 @@ extension StashActionItem {
 
 struct ShortcutHints: View {
     let store: StashStore
+    let hotkeys: GlobalHotkeyManager
     let inComposer: Bool
     @Environment(\.colorScheme) private var scheme
 
@@ -21,15 +27,16 @@ struct ShortcutHints: View {
         VStack(alignment: .leading, spacing: 0) {
             if store.previewNoteID != nil {
                 if store.orderedVisibleNoteIDs.count > 1 { row("Browse cards", "↑  ↓") }
-                row("Close preview", "Release Space")
+                row("Close preview", "Release \(hotkeys.shortcutLabel(for: .preview))")
             } else {
                 if inComposer {
                     row("Focus page tabs", "Tab")
                 } else {
                     listHints
                 }
-                row("Go to \(store.panelPage.other.title)", store.panelPage.other.shortcut)
-                row("Actions", "⌘K")
+                row("Go to \(store.panelPage.other.title)", hotkeys.shortcutLabel(for: store.panelPage.other.openAction))
+                row("Actions", hotkeys.shortcutLabel(for: .actions))
+                row("Settings", "⌘,")
             }
         }
         .padding(.horizontal, 16)
@@ -45,13 +52,13 @@ struct ShortcutHints: View {
     @ViewBuilder private var listHints: some View {
         if store.panelPage == .stash {
             if store.keyboardFocusedNoteID != nil {
-                row("Preview", "Hold Space")
+                row("Preview", "Hold \(hotkeys.shortcutLabel(for: .preview))")
                 row("Toggle selection", "⌘↩")
             }
             if !store.visibleNotes.isEmpty { row("Select all", "⌘A") }
         }
         ForEach(store.currentActionPaletteItems(targetAppName: store.pasteTargetName)) { item in
-            if let shortcut = item.shortcut {
+            if item.id != "panel.settings", let shortcut = item.shortcut(using: hotkeys) {
                 let count = store.selectedNoteIDs.count
                 if item.id == "note.delete" && count > 1 {
                     row("Delete \(count) cards", shortcut)

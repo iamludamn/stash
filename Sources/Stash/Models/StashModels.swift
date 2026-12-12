@@ -12,7 +12,6 @@ enum PanelPage {
     }
 
     var moveTitle: String { "Move to \(title)" }
-    var shortcut: String { self == .stash ? "⌘1" : "⌘2" }
     var other: PanelPage { self == .stash ? .shelf : .stash }
 }
 

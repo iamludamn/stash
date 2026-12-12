@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The list keeps keyboard focus so it receives Space-up even when the image covers it.
+/// The list keeps keyboard focus so it receives the preview key release even when the image covers it.
 final class ImagePreviewPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }

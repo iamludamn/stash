@@ -698,6 +698,7 @@ final class StashStore {
         }
         items.append(StashActionItem(id: "panel.copyAllMarkdown", title: "Copy All as Markdown", systemImage: "doc.text"))
         items.append(StashActionItem(id: "panel.revealFiles", title: "Reveal Local Files in Finder", systemImage: "folder"))
+        items.append(StashActionItem(id: "panel.settings", title: "Settings…", systemImage: "gearshape"))
         return items
     }
 

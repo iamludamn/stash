@@ -7,6 +7,7 @@ import Observation
 enum HotkeyAction: UInt32, CaseIterable, Identifiable {
     case smartCapture = 1
     case togglePanel
+    case actions, preview, edit, delete, later, keep
 
     var id: UInt32 { rawValue }
     var defaultsKey: String { "stash.hotkey.\(self)" }
@@ -15,6 +16,26 @@ enum HotkeyAction: UInt32, CaseIterable, Identifiable {
         switch self {
         case .smartCapture: "Smart Capture"
         case .togglePanel: "Show / Hide Eaty"
+        case .actions: "Actions"
+        case .preview: "Hold to preview"
+        case .edit: "Edit"
+        case .delete: "Delete"
+        case .later: "Open \(PanelPage.stash.title)"
+        case .keep: "Open \(PanelPage.shelf.title)"
+        }
+    }
+
+    var isGlobal: Bool { self == .smartCapture || self == .togglePanel }
+
+    var defaultKey: KeyCombination? {
+        switch self {
+        case .smartCapture, .togglePanel: nil
+        case .actions: KeyCombination(kVK_ANSI_K, cmdKey, "⌘K")
+        case .preview: KeyCombination(kVK_Space, 0, "Space")
+        case .edit: KeyCombination(kVK_ANSI_E, cmdKey, "⌘E")
+        case .delete: KeyCombination(kVK_Delete, cmdKey, "⌘⌫")
+        case .later: KeyCombination(kVK_ANSI_1, cmdKey, "⌘1")
+        case .keep: KeyCombination(kVK_ANSI_2, cmdKey, "⌘2")
         }
     }
 
@@ -22,6 +43,7 @@ enum HotkeyAction: UInt32, CaseIterable, Identifiable {
         switch self {
         case .smartCapture: "Left Shift + Right Shift"
         case .togglePanel: "Right Shift × 2"
+        default: defaultKey?.label ?? ""
         }
     }
 }
@@ -31,15 +53,22 @@ struct KeyCombination: Codable {
     let modifiers: UInt32
     let label: String
 
+    init(_ keyCode: Int, _ modifiers: Int, _ label: String) {
+        self.keyCode = UInt32(keyCode)
+        self.modifiers = UInt32(modifiers)
+        self.label = label
+    }
+
+    private static let modifierMap: [(NSEvent.ModifierFlags, Int, String)] = [
+        (.control, controlKey, "⌃"), (.option, optionKey, "⌥"),
+        (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘")
+    ]
+
     init?(event: NSEvent) {
         let flags = event.modifierFlags
         guard !flags.intersection([.command, .control, .option]).isEmpty else { return nil }
 
-        let parts: [(NSEvent.ModifierFlags, Int, String)] = [
-            (.control, controlKey, "⌃"), (.option, optionKey, "⌥"),
-            (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘")
-        ]
-        let active = parts.filter { flags.contains($0.0) }
+        let active = Self.modifierMap.filter { flags.contains($0.0) }
         keyCode = UInt32(event.keyCode)
         modifiers = active.reduce(0) { $0 | UInt32($1.1) }
         let specialKeys: [Int: String] = [
@@ -67,6 +96,28 @@ struct KeyCombination: Codable {
     func matches(_ other: Self) -> Bool {
         keyCode == other.keyCode && modifiers == other.modifiers
     }
+
+    func matches(_ event: NSEvent) -> Bool {
+        keyCode == event.keyCode && matchesModifiers(event.modifierFlags)
+    }
+
+    func matchesModifiers(_ flags: NSEvent.ModifierFlags) -> Bool {
+        Self.modifierMap.allSatisfy { flags.contains($0.0) == (modifiers & UInt32($0.1) != 0) }
+    }
+
+    func released(by event: NSEvent) -> Bool {
+        if event.type == .keyUp { return keyCode == event.keyCode }
+        return event.type == .flagsChanged && Self.modifierMap.contains {
+            modifiers & UInt32($0.1) != 0 && !event.modifierFlags.contains($0.0)
+        }
+    }
+
+    var isReserved: Bool {
+        guard modifiers == cmdKey else { return false }
+        return [kVK_ANSI_Comma, kVK_ANSI_A, kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X,
+                kVK_ANSI_Z, kVK_ANSI_W, kVK_ANSI_Q, kVK_ANSI_H, kVK_ANSI_M,
+                kVK_Return, kVK_ANSI_KeypadEnter, kVK_UpArrow, kVK_DownArrow].contains(Int(keyCode))
+    }
 }
 
 @MainActor
@@ -80,6 +131,7 @@ final class GlobalHotkeyManager {
     private static let signature: OSType = 0x53747368 // Stsh
     private let defaults: UserDefaults
     private var registrations: [HotkeyAction: Registration] = [:]
+    private var panelKeys: [HotkeyAction: KeyCombination] = [:]
     private var eventHandler: EventHandlerRef?
     private var pressedHotkeys: Set<HotkeyAction> = []
     private(set) var recordingAction: HotkeyAction?
@@ -108,15 +160,27 @@ final class GlobalHotkeyManager {
 
     /// Left Shift + Right Shift simultaneously -> Smart Capture (selection, input draft, or screenshot)
     var onSmartCapture: (() -> Void)?
-    /// Double-tap Right Shift -> Summon / hide Stash without stealing focus
+    /// Double-tap Right Shift -> Summon / hide Eaty without stealing focus
     var onTogglePanel: (() -> Void)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        for action in HotkeyAction.allCases where !action.isGlobal {
+            guard let data = defaults.data(forKey: action.defaultsKey),
+                  let key = try? JSONDecoder().decode(KeyCombination.self, from: data),
+                  key.modifiers & UInt32(cmdKey | controlKey | optionKey) != 0,
+                  conflict(for: key, action: action) == nil else { continue }
+            panelKeys[action] = key
+        }
     }
 
     func shortcut(for action: HotkeyAction) -> KeyCombination? {
-        registrations[action]?.key
+        if action.isGlobal { return registrations[action]?.key }
+        return panelKeys[action] ?? action.defaultKey
+    }
+
+    func matches(_ event: NSEvent, _ action: HotkeyAction) -> Bool {
+        shortcut(for: action)?.matches(event) == true
     }
 
     func shortcutLabel(for action: HotkeyAction) -> String {
@@ -124,7 +188,7 @@ final class GlobalHotkeyManager {
     }
 
     func hasSavedShortcut(for action: HotkeyAction) -> Bool {
-        shortcut(for: action) != nil || defaults.data(forKey: action.defaultsKey) != nil
+        registrations[action] != nil || panelKeys[action] != nil || defaults.data(forKey: action.defaultsKey) != nil
     }
 
     func beginRecording(_ action: HotkeyAction) {
@@ -153,18 +217,42 @@ final class GlobalHotkeyManager {
 
     func restoreDefault(for action: HotkeyAction) {
         unregister(action)
+        panelKeys[action] = nil
         defaults.removeObject(forKey: action.defaultsKey)
         settingsMessage = nil
         cancelRecording()
     }
 
+    private func conflict(for key: KeyCombination, action: HotkeyAction) -> String? {
+        if key.isReserved { return "\(key.label) is reserved for a standard shortcut." }
+        // Reserve defaults too, so resetting an action can never shadow another one.
+        for other in HotkeyAction.allCases where other != action {
+            if shortcut(for: other)?.matches(key) == true || other.defaultKey?.matches(key) == true {
+                return "\(key.label) is reserved for \(other.title)."
+            }
+        }
+        return nil
+    }
+
     private func saveShortcut(_ key: KeyCombination, for action: HotkeyAction) {
-        let status = register(key, for: action)
-        guard status == noErr else {
-            settingsMessage = status == eventHotKeyExistsErr
-                ? "This shortcut is already in use."
-                : "macOS couldn’t register this shortcut. Try another combination."
+        if let conflict = conflict(for: key, action: action) {
+            settingsMessage = conflict
             return
+        }
+        if action.defaultKey?.matches(key) == true {
+            restoreDefault(for: action)
+            return
+        }
+        if action.isGlobal {
+            let status = register(key, for: action)
+            guard status == noErr else {
+                settingsMessage = status == eventHotKeyExistsErr
+                    ? "This shortcut is already in use."
+                    : "macOS couldn’t register this shortcut. Try another combination."
+                return
+            }
+        } else {
+            panelKeys[action] = key
         }
         defaults.set(try? JSONEncoder().encode(key), forKey: action.defaultsKey)
         settingsMessage = nil
@@ -227,9 +315,10 @@ final class GlobalHotkeyManager {
             settingsMessage = "macOS couldn’t start custom shortcuts. Shift gestures are still available."
             return
         }
-        for action in HotkeyAction.allCases {
+        for action in HotkeyAction.allCases where action.isGlobal {
             guard let data = defaults.data(forKey: action.defaultsKey) else { continue }
             guard let key = try? JSONDecoder().decode(KeyCombination.self, from: data),
+                  conflict(for: key, action: action) == nil,
                   register(key, for: action) == noErr else {
                 settingsMessage = "\(action.title) is using its default because its saved shortcut is unavailable."
                 continue
@@ -255,6 +344,7 @@ final class GlobalHotkeyManager {
         switch action {
         case .smartCapture: onSmartCapture?()
         case .togglePanel: onTogglePanel?()
+        default: break
         }
     }
 

@@ -80,9 +80,10 @@ final class FloatingPanelController {
         let events: NSEvent.EventTypeMask = [.keyDown, .keyUp, .scrollWheel, .flagsChanged, .leftMouseDown, .rightMouseDown]
         self.eventMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
             guard let self, self.panel.isVisible else { return event }
-            if event.type == .keyUp {
-                guard event.keyCode == 49, self.panel.isKeyWindow || event.window === self.panel else { return event }
-                return self.onKeyEvent?(event) == true ? nil : event
+            if event.type == .keyUp || event.type == .flagsChanged {
+                guard self.panel.isKeyWindow || event.window === self.panel else { return event }
+                if self.onKeyEvent?(event) == true { return nil }
+                if event.type == .keyUp { return event }
             }
             if self.panel.isKeyWindow { self.updateShortcutHints(for: event) }
             guard event.window === self.panel else { return event }

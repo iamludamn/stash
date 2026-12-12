@@ -7,14 +7,17 @@ final class ShortcutSettingsWindow: NSWindow {
 
     init(hotkeys: GlobalHotkeyManager) {
         self.hotkeys = hotkeys
-        let size = NSSize(width: 480, height: 224)
+        let size = NSSize(width: 460, height: 544)
         super.init(
             contentRect: NSRect(origin: .zero, size: size),
-            styleMask: [.titled, .closable],
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         title = "Eaty Settings"
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isMovableByWindowBackground = true
         level = .floating
         isReleasedWhenClosed = false
         let controller = NSHostingController(rootView: ShortcutSettingsView(hotkeys: hotkeys))
@@ -33,9 +36,20 @@ final class ShortcutSettingsWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard hotkeys.recordingAction != nil else { return super.performKeyEquivalent(with: event) }
-        hotkeys.recordKey(event)
-        return true
+        if hotkeys.recordingAction != nil {
+            hotkeys.recordKey(event)
+            return true
+        }
+        if event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "w" {
+            performClose(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        performClose(sender)
     }
 
     override func resignKey() {
@@ -51,50 +65,88 @@ private struct ShortcutSettingsView: View {
     private var helpText: String {
         if let message = hotkeys.settingsMessage { return message }
         if hotkeys.recordingAction != nil {
-            return "Press a key combination with ⌘, ⌃, or ⌥. Esc cancels."
+            return "Use ⌘, ⌃ or ⌥ with a key. Press Esc to cancel."
         }
-        return "Changes take effect immediately."
+        return "Click a shortcut to change it. Changes save automatically."
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 9) {
-                EatyMark().frame(width: 31, height: 31)
-                Text("Keyboard Shortcuts").font(EatyInk.heading)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                EatyMark(blink: hotkeys.recordingAction == nil ? 0 : 0.85)
+                    .frame(width: 37, height: 37)
+                Text("Shortcuts")
+                    .font(.custom("IowanOldStyle-Black", size: 26))
             }
-
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
-                ForEach(HotkeyAction.allCases) { action in
-                    GridRow {
-                        Text(action.title)
-                            .frame(minWidth: 120, alignment: .leading)
-                        Button {
-                            hotkeys.beginRecording(action)
-                        } label: {
-                            Text(hotkeys.recordingAction == action
-                                 ? "Press shortcut…"
-                                 : hotkeys.shortcutLabel(for: action))
-                                .frame(minWidth: 132)
-                        }
-                        .accessibilityLabel("Change \(action.title) shortcut")
-                        .accessibilityValue(hotkeys.shortcutLabel(for: action))
-                        Button("Use Default") {
-                            hotkeys.restoreDefault(for: action)
-                        }
-                        .disabled(!hotkeys.hasSavedShortcut(for: action))
-                    }
-                }
-            }
-
+            .padding(.bottom, 20)
+            section("Anywhere", global: true)
+            Divider().padding(.vertical, 15)
+            section("In Eaty", global: false)
+            Spacer(minLength: 8)
             Text(helpText)
-                .font(.callout)
-                .foregroundStyle(hotkeys.settingsMessage == nil ? Color.secondary : Color.primary)
+                .font(.system(size: 12, weight: hotkeys.settingsMessage == nil ? .regular : .medium, design: .rounded))
+                .foregroundStyle(hotkeys.settingsMessage == nil ? EatyInk.secondaryInk : EatyInk.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+                .frame(minHeight: 30, alignment: .center)
         }
-        .tint(EatyInk.ink)
-        .padding(22)
+        .foregroundStyle(EatyInk.ink)
+        .padding(.horizontal, 27)
+        .padding(.top, 37)
+        .padding(.bottom, 15)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(EatyInk.page(scheme))
+        .background(EatyInk.panelBackground(scheme))
+        .ignoresSafeArea()
+        .tint(EatyInk.ink)
+    }
+
+    @ViewBuilder private func section(_ name: String, global: Bool) -> some View {
+        Text(name)
+            .font(.custom("IowanOldStyle-Bold", size: 16))
+            .overlay(alignment: .bottom) {
+                PenUnderline().fill(EatyInk.ink).frame(height: 2).offset(y: 3)
+            }
+            .padding(.bottom, 9)
+        ForEach(HotkeyAction.allCases.filter { $0.isGlobal == global }) { action in
+            let recording = hotkeys.recordingAction == action
+            let key = hotkeys.shortcutLabel(for: action)
+            HStack(spacing: 10) {
+                Text(action.title).font(.system(size: 14, design: .rounded))
+                Spacer()
+                if hotkeys.hasSavedShortcut(for: action) {
+                    Button {
+                        hotkeys.restoreDefault(for: action)
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .frame(width: 24, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(EatyInk.secondaryInk)
+                    .accessibilityLabel("Reset \(action.title) to \(action.defaultLabel)")
+                    .help("Restore \(action.defaultLabel)")
+                }
+                Button {
+                    if recording { hotkeys.cancelRecording() }
+                    else { hotkeys.beginRecording(action) }
+                } label: {
+                    Text(recording ? "Press shortcut…" : key)
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .frame(minWidth: 44)
+                        .padding(.horizontal, 11)
+                        .frame(height: 27)
+                        .foregroundStyle(recording ? EatyInk.panelBackground(scheme) : EatyInk.ink)
+                        .background(recording ? EatyInk.ink : EatyInk.panelBackground(scheme),
+                                    in: RoundedRectangle(cornerRadius: 8))
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(EatyInk.ink, lineWidth: 1.2) }
+                        .background { RoundedRectangle(cornerRadius: 8).fill(EatyInk.ink).offset(y: recording ? 0 : 1.5) }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(recording ? "Cancel recording" : "Change \(action.title) shortcut")
+                .accessibilityValue(recording ? "Recording" : key)
+                .help(recording ? "Press Esc to cancel" : "Change \(action.title) shortcut")
+            }
+            .frame(height: 38)
+        }
     }
 }

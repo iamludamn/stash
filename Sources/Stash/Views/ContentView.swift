@@ -13,7 +13,7 @@ private enum StashScrollTarget {
 
 struct ContentView: View {
     @Bindable var store: StashStore
-    var captureShortcutLabel: () -> String
+    let hotkeys: GlobalHotkeyManager
     var onRequestTypingFocus: () -> Void
     var onRequestPanelFocus: () -> Void
     var onInsertNote: (UUID) -> Void
@@ -78,7 +78,7 @@ struct ContentView: View {
             GeometryReader { proxy in
                 ZStack {
                     if let note = inlinePreview {
-                        CardPreview(note: note, order: store.orderedVisibleNoteIDs, onClose: store.closePreview)
+                        CardPreview(note: note, previewKey: hotkeys.shortcutLabel(for: .preview), order: store.orderedVisibleNoteIDs, onClose: store.closePreview)
                             .clipShape(panelShape)
                             .transition(.preview(from: bounds[note.id].map { proxy[$0] }, in: proxy.size, reduced: reduceMotion))
                     }
@@ -92,7 +92,7 @@ struct ContentView: View {
                 && store.editingNoteID == nil && store.editingTodoID == nil {
                 ZStack {
                     Color.black.opacity(0.10)
-                    ShortcutHints(store: store, inComposer: store.panelPage == .stash ? isComposerFocused : isTodoComposerFocused)
+                    ShortcutHints(store: store, hotkeys: hotkeys, inComposer: store.panelPage == .stash ? isComposerFocused : isTodoComposerFocused)
                 }
                 .allowsHitTesting(false)
                 .transition(.opacity)
@@ -151,6 +151,7 @@ struct ContentView: View {
                                 NoteCardView(
                                     note: note,
                                     imageURL: store.imageURL(for: note),
+                                    previewKey: hotkeys.shortcutLabel(for: .preview),
                                     isSelected: store.selectedNoteIDs.contains(note.id),
                                     selectionNumber: numbers[note.id],
                                     isExpanded: store.expandedNoteIDs.contains(note.id),
@@ -327,7 +328,10 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Eaty, open \(PanelPage.stash.title)")
-            .help("Eaty · Open \(PanelPage.stash.title)")
+            .help("Open \(PanelPage.stash.title) · Right-click for Settings")
+            .contextMenu {
+                Button("Settings…") { onExecuteActionItem("panel.settings") }
+            }
         }
         .overlay(alignment: .trailing) {
             if store.panelPage == .stash && store.editingNoteID == nil {
@@ -379,7 +383,7 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .help("\(page.title) (\(page.shortcut))")
+        .help("\(page.title) (\(hotkeys.shortcutLabel(for: page.openAction)))")
     }
 
     private func cardActions(for focus: UUID) -> some View {
@@ -408,13 +412,13 @@ struct ContentView: View {
                     .fixedSize()
                     .help("Copy the selected cards")
             }
-            Button("⌘K") {
+            Button(hotkeys.shortcutLabel(for: .actions)) {
                 onRequestPanelFocus()
                 store.toggleActionPalette()
             }
             .fixedSize()
             .accessibilityLabel("Actions")
-            .help("Actions (⌘K)")
+            .help("Actions (\(hotkeys.shortcutLabel(for: .actions)))")
         }
         .buttonStyle(.plain)
         .font(.system(size: 11))
@@ -434,7 +438,7 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Raycast-Style Contextual ⌘K Action Palette Overlay
+    // MARK: - Action palette
 
     private var actionPaletteOverlay: some View {
         let items = store.currentActionPaletteItems(targetAppName: store.pasteTargetName)
@@ -480,7 +484,7 @@ struct ContentView: View {
                                             .lineLimit(1)
                                             .help(item.title)
                                         Spacer(minLength: 0)
-                                        if let shortcut = item.shortcut {
+                                        if let shortcut = item.shortcut(using: hotkeys) {
                                             Text(shortcut)
                                                 .font(.system(size: 11.5, weight: .medium))
                                                 .foregroundStyle(EatyInk.secondaryInk)
@@ -591,7 +595,7 @@ struct ContentView: View {
                 }
             Text("Eat It Up.")
                 .font(.custom("IowanOldStyle-BlackItalic", size: 25))
-            CaptureKeys(label: captureShortcutLabel())
+            CaptureKeys(label: hotkeys.shortcutLabel(for: .smartCapture))
                 .padding(.top, 6)
             Text("Capture a selection, draft, or screenshot.")
                 .font(.system(size: 12))
@@ -685,6 +689,7 @@ private struct QueueCardSurface: ViewModifier {
 private struct NoteCardView: View {
     let note: StashNote
     let imageURL: URL?
+    let previewKey: String
     let isSelected: Bool
     let selectionNumber: Int?
     let isExpanded: Bool
@@ -716,7 +721,7 @@ private struct NoteCardView: View {
                     cardContent
                 }
                 .buttonStyle(.plain)
-                .accessibilityHint("Pastes and removes this card, or copies and keeps it if there is no input. Hold Space to preview.")
+                .accessibilityHint("Pastes and removes this card, or copies and keeps it if there is no input. Hold \(previewKey) to preview.")
             }
         }
         .overlay(alignment: .topLeading) {
@@ -795,6 +800,7 @@ private struct NoteCardView: View {
 private struct CardPreview: View {
     @Environment(\.colorScheme) private var scheme
     let note: StashNote
+    let previewKey: String
     let order: [UUID]
     let onClose: () -> Void
 
@@ -814,7 +820,7 @@ private struct CardPreview: View {
                         .accessibilityLabel("Card \(index + 1) of \(order.count), up and down to browse")
                 }
                 Spacer()
-                Text("Release Space").foregroundStyle(EatyInk.secondaryInk)
+                Text("Release \(previewKey)").foregroundStyle(EatyInk.secondaryInk)
             }
             .font(.system(size: 12))
             .padding(12)
