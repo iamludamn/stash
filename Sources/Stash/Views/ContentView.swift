@@ -593,7 +593,7 @@ struct ContentView: View {
                     .offset(x: 17, y: -6)
                     .accessibilityHidden(true)
                 }
-            Text("Just Shift It.")
+            Text("Eat It Up.")
                 .font(.custom("IowanOldStyle-BlackItalic", size: 25))
             CaptureKeys(label: captureShortcutLabel())
                 .padding(.top, 6)

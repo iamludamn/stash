@@ -2,7 +2,7 @@
 
 # Eaty
 
-**Just Shift It.**
+**Eat It Up.**
 
 Eaty is a local-first macOS scratchpad. Collect text, prompts and screenshots in **Clips** to paste later. Keep work you want to check off in **Tasks**.
 
