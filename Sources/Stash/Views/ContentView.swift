@@ -233,6 +233,7 @@ struct ContentView: View {
                 height: $composerHeight,
                 placeholder: store.composerImage == nil ? "Add a note or paste an image" : "Add a caption",
                 attachment: store.composerImage?.preview,
+                undoManager: store.composerUndoManager,
                 focusTrigger: store.composerFocusRequestID,
                 onFocus: { store.composerFocusRequestID += 1 },
                 onSubmit: { _ = store.submitComposer() }
@@ -391,7 +392,8 @@ struct ContentView: View {
     private var cardActions: some View {
         let count = store.selectedNoteIDs.count
         let separateSelection = store.hasExtendedSelection
-        let numbered = store.returnsNumberedList
+        let target = store.returnTarget
+        let numbered = if case .numbered = target { true } else { false }
         let quantity = numbered ? " \(count) numbered" : (separateSelection ? " 1" : "")
         let subject = numbered ? "\(count) cards as a numbered list" : "the focused card"
         let detail = store.pasteTargetName.map { "Paste \(subject) to \($0) and remove from \(PanelPage.stash.title)" }
@@ -399,7 +401,9 @@ struct ContentView: View {
 
         return HStack(spacing: 12) {
             Button(action: onReturn) {
-                if let target = store.pasteTargetName {
+                if target == nil {
+                    Text("Select focused card")
+                } else if let target = store.pasteTargetName {
                     ViewThatFits(in: .horizontal) {
                         Text("↩  Paste\(quantity) to \(target)").fixedSize()
                         Text("↩  Paste\(quantity)")
@@ -408,8 +412,9 @@ struct ContentView: View {
                     Text("↩  Copy\(quantity)")
                 }
             }
-            .accessibilityLabel(detail)
-            .help(detail)
+            .disabled(target == nil)
+            .accessibilityLabel(target == nil ? "Focus a selected card to paste" : detail)
+            .help(target == nil ? "Focus a selected card to paste" : detail)
             .frame(maxWidth: .infinity, alignment: .leading)
             if separateSelection {
                 Button("⌘C  Copy \(count)") { store.copyNotes(asList: false) }
@@ -537,6 +542,7 @@ struct ContentView: View {
         height: Binding<CGFloat>,
         placeholder: String,
         attachment: NSImage? = nil,
+        undoManager: UndoManager? = nil,
         focusTrigger: Int,
         onFocus: @escaping () -> Void,
         onSubmit: @escaping () -> Void
@@ -576,6 +582,8 @@ struct ContentView: View {
                 contentHeight: height,
                 placeholder: placeholder,
                 focusTrigger: focusTrigger,
+                draftUndoManager: undoManager,
+                hasAttachment: attachment != nil,
                 onSubmit: onSubmit
             )
             .frame(height: height.wrappedValue)

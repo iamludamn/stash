@@ -47,7 +47,9 @@ final class StashStore {
         didSet { UserDefaults.standard.set(clearInputAfterStash, forKey: "stash.clearInputAfterStash") }
     }
     var composerText: String = ""
-    private(set) var composerImage: (png: Data, preview: NSImage)?
+    typealias ComposerImage = (png: Data, preview: NSImage)
+    private(set) var composerImage: ComposerImage?
+    let composerUndoManager = UndoManager()
     var composerFocusRequestID: Int = 0
     private(set) var stashScrollToEndRequestID: Int = 0
 
@@ -306,12 +308,33 @@ final class StashStore {
             flashStatus("Couldn't read image")
             return true
         }
-        composerImage = (png, preview)
+        var text = composerText
+        // Eaty's rich copy includes a plain-text caption. Finder also supplies
+        // text for file URLs, but that text is a path, not a caption.
+        if board.availableType(from: [.fileURL]) == nil,
+           board.availableType(from: [.rtfd]) != nil,
+           let caption = board.string(forType: .string),
+           !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
+            text += caption
+        }
+        changeAttachment((png, preview), text: text)
         return true
     }
 
     func removeComposerImage() {
-        composerImage = nil
+        guard composerImage != nil else { return }
+        changeAttachment(nil, text: composerText)
+    }
+
+    private func changeAttachment(_ image: ComposerImage?, text: String) {
+        let previous = composerImage
+        let previousText = composerText
+        composerUndoManager.registerUndo(withTarget: self) { store in
+            store.changeAttachment(previous, text: previousText)
+        }
+        composerImage = image
+        composerText = text
     }
 
     @discardableResult
@@ -328,6 +351,7 @@ final class StashStore {
             flashStatus("Failed to save note")
             return false
         }
+        composerUndoManager.removeAllActions()
         composerImage = nil
         composerText = ""
         return true
@@ -791,17 +815,29 @@ final class StashStore {
         notes.enumerated().map { "\($0.offset + 1). \($0.element.content)" }.joined(separator: "\n")
     }
 
-    var returnsNumberedList: Bool {
-        selectedNoteIDs.count > 1 && Self.canNumber(selectedNotesInOrder())
+    enum ReturnTarget {
+        case numbered([StashNote])
+        case focused(UUID)
+    }
+
+    var returnTarget: ReturnTarget? {
+        guard let focus = keyboardFocusedNoteID else { return nil }
+        let notes = selectedNotesInOrder()
+        if Self.canNumber(notes) { return .numbered(notes) }
+        guard selectedNoteIDs.isEmpty || selectedNoteIDs.contains(focus) else { return nil }
+        return .focused(focus)
     }
 
     func payloadForReturn() -> (text: String, imageData: Data?, ids: Set<UUID>)? {
-        guard let focus = keyboardFocusedNoteID else { return nil }
-        let notes = selectedNotesInOrder()
-        if Self.canNumber(notes) {
+        switch returnTarget {
+        case .numbered(let notes):
             return (Self.numberedText(notes), nil, Set(notes.map(\.id)))
+        case .focused(let id):
+            return payloadForInsert(noteID: id)
+        case nil:
+            flashStatus("Focus a selected card to paste")
+            return nil
         }
-        return payloadForInsert(noteID: focus)
     }
 
     func payloadForInsert(noteID: UUID? = nil) -> (text: String, imageData: Data?, ids: Set<UUID>)? {

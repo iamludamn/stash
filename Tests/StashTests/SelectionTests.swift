@@ -34,6 +34,30 @@ struct SelectionTests {
         #expect(store.previewNoteID == nil)
     }
 
+    @Test func mixedSelectionNeverPastesSkippedFocus() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let image = try #require(store.appendScreenshot(pngData: Data([1]), caption: "Photo"))
+        let text = try #require(store.appendNote(content: "Text", sourceApp: nil))
+        let skipped = try #require(store.appendNote(content: "Skipped", sourceApp: nil))
+        let original = store.document
+        store.selectNote(image.id)
+        store.selectNote(skipped.id, range: true)
+        store.toggleFocusedNoteSelection()
+        #expect(store.selectedNoteIDs == [image.id, text.id])
+        #expect(store.keyboardFocusedNoteID == skipped.id)
+        #expect(store.returnTarget == nil)
+        #expect(store.payloadForReturn() == nil)
+        #expect(store.document == original)
+        store.toggleFocusedNoteSelection()
+        #expect(store.payloadForReturn()?.ids == [skipped.id])
+        store.selectNote(image.id)
+        store.selectNote(skipped.id, additive: true)
+        store.toggleFocusedNoteSelection()
+        #expect(store.payloadForReturn() == nil)
+    }
+
     @Test func singleAndMultipleSelectionsShareActions() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -166,7 +190,6 @@ struct SelectionTests {
         #expect(board.string(forType: .string) == "1. First\n2. Last")
         let action = store.currentActionPaletteItems(targetAppName: nil).first { $0.id == "note.copyList" }
         #expect(action?.title == "Copy as Numbered List")
-        #expect(store.returnsNumberedList)
         let payload = try #require(store.payloadForReturn())
         #expect(payload.text == board.string(forType: .string))
         #expect(payload.ids == [first.id, last.id])
@@ -194,7 +217,6 @@ struct SelectionTests {
         store.selectNote(first.id)
         store.selectNote(third.id, range: true)
         #expect(store.selectedNoteIDs.contains(second.id))
-        #expect(!store.returnsNumberedList)
         #expect(store.payloadForReturn()?.ids == [third.id])
         #expect(store.payloadForReturn()?.imageData == png)
         #expect(!store.currentActionPaletteItems(targetAppName: nil).contains { $0.id == "note.copyList" })

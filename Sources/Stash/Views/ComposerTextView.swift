@@ -11,6 +11,8 @@ struct ComposerTextView: NSViewRepresentable {
     @Binding var contentHeight: CGFloat
     var placeholder: String
     var focusTrigger: Int
+    var draftUndoManager: UndoManager? = nil
+    var hasAttachment = false
     var minHeight: CGFloat = 20
     var maxHeight: CGFloat = 84
     var onSubmit: () -> Void
@@ -60,14 +62,11 @@ struct ComposerTextView: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        let attachmentChanged = context.coordinator.parent.hasAttachment != hasAttachment
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? SubmittingTextView else { return }
 
-        if textView.string != text {
-            textView.string = text
-            context.coordinator.textUndoManager.removeAllActions()
-            textView.needsDisplay = true
-        }
+        context.coordinator.syncDraft(in: textView, attachmentChanged: attachmentChanged)
         if textView.placeholderText != placeholder {
             textView.placeholderText = placeholder
             textView.needsDisplay = true
@@ -86,15 +85,32 @@ struct ComposerTextView: NSViewRepresentable {
         var parent: ComposerTextView
         weak var textView: SubmittingTextView?
         var lastFocusTrigger: Int
-        let textUndoManager = UndoManager()
+        let textUndoManager: UndoManager
 
         init(_ parent: ComposerTextView) {
             self.parent = parent
+            self.textUndoManager = parent.draftUndoManager ?? UndoManager()
             self.lastFocusTrigger = parent.focusTrigger
         }
 
         func undoManager(for view: NSTextView) -> UndoManager? {
             textUndoManager
+        }
+
+        func syncDraft(in editor: SubmittingTextView, attachmentChanged: Bool) {
+            if attachmentChanged { editor.breakUndoCoalescing() }
+            let text = parent.text
+            guard editor.string != text else { return }
+            if attachmentChanged && parent.draftUndoManager != nil {
+                // Attachment changes already record the caption in the shared undo stack.
+                // Sync without clearing earlier typing or creating a second undo step.
+                editor.textStorage?.mutableString.setString(text)
+                editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+            } else {
+                editor.string = text
+                textUndoManager.removeAllActions()
+            }
+            editor.needsDisplay = true
         }
 
         func textDidChange(_ notification: Notification) {
