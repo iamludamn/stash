@@ -47,6 +47,7 @@ final class StashStore {
         didSet { UserDefaults.standard.set(clearInputAfterStash, forKey: "stash.clearInputAfterStash") }
     }
     var composerText: String = ""
+    private(set) var composerImage: (png: Data, preview: NSImage)?
     var composerFocusRequestID: Int = 0
     private(set) var stashScrollToEndRequestID: Int = 0
 
@@ -286,14 +287,48 @@ final class StashStore {
 
     // MARK: - Composer & Capture
 
+    /// Return false to let the text view handle ordinary text pastes.
+    func pasteComposerImage(from board: NSPasteboard) -> Bool {
+        let types: [NSPasteboard.PasteboardType] = [.png, .tiff, .init("public.jpeg")]
+        let file = (board.readObjects(forClasses: [NSURL.self], options: [
+            .urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: ["public.image"]
+        ]) as? [URL])?.first
+        guard board.availableType(from: types) != nil || file != nil else { return false }
+        guard composerImage == nil, board.pasteboardItems?.count == 1 else {
+            flashStatus("One image per card — submit or remove it first")
+            return true
+        }
+        let data = board.availableType(from: types).flatMap { board.data(forType: $0) }
+            ?? file.flatMap { try? Data(contentsOf: $0) }
+        guard let data, let bitmap = NSBitmapImageRep(data: data),
+              let png = bitmap.representation(using: .png, properties: [:]),
+              let preview = NSImage(data: png) else {
+            flashStatus("Couldn't read image")
+            return true
+        }
+        composerImage = (png, preview)
+        return true
+    }
+
+    func removeComposerImage() {
+        composerImage = nil
+    }
+
     @discardableResult
     func submitComposer() -> Bool {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        guard appendNote(content: trimmed, sourceApp: nil) != nil else {
+        guard composerImage != nil || !trimmed.isEmpty else { return false }
+        let saved: StashNote?
+        if let composerImage {
+            saved = appendScreenshot(pngData: composerImage.png, caption: trimmed)
+        } else {
+            saved = appendNote(content: trimmed, sourceApp: nil)
+        }
+        guard saved != nil else {
             flashStatus("Failed to save note")
             return false
         }
+        composerImage = nil
         composerText = ""
         return true
     }
@@ -632,8 +667,8 @@ final class StashStore {
             if hasText || imageCount > 0 {
                 items.append(StashActionItem(id: "note.copy", title: "Copy", systemImage: "doc.on.doc"))
             }
-            if hasText && imageCount == 0 && notes.count > 1 {
-                items.append(StashActionItem(id: "note.copyList", title: "Copy as List", systemImage: "list.number"))
+            if Self.canNumber(notes) {
+                items.append(StashActionItem(id: "note.copyList", title: "Copy as Numbered List", systemImage: "list.number"))
             }
             if let targetAppName, imageCount <= 1, hasText || imageCount == 1 {
                 items.append(StashActionItem(id: "note.popInsert", title: "Insert into \(targetAppName)", systemImage: "arrow.up.left.square"))
@@ -746,6 +781,29 @@ final class StashStore {
         visibleNotes.filter { selectedNoteIDs.contains($0.id) }
     }
 
+    private static func canNumber(_ notes: [StashNote]) -> Bool {
+        notes.count > 1 && notes.allSatisfy {
+            $0.imagePath == nil && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    private static func numberedText(_ notes: [StashNote]) -> String {
+        notes.enumerated().map { "\($0.offset + 1). \($0.element.content)" }.joined(separator: "\n")
+    }
+
+    var returnsNumberedList: Bool {
+        selectedNoteIDs.count > 1 && Self.canNumber(selectedNotesInOrder())
+    }
+
+    func payloadForReturn() -> (text: String, imageData: Data?, ids: Set<UUID>)? {
+        guard let focus = keyboardFocusedNoteID else { return nil }
+        let notes = selectedNotesInOrder()
+        if Self.canNumber(notes) {
+            return (Self.numberedText(notes), nil, Set(notes.map(\.id)))
+        }
+        return payloadForInsert(noteID: focus)
+    }
+
     func payloadForInsert(noteID: UUID? = nil) -> (text: String, imageData: Data?, ids: Set<UUID>)? {
         let notes = noteID.map { id in visibleNotes.filter { $0.id == id } } ?? selectedNotesInOrder()
         guard !notes.isEmpty else { return nil }
@@ -768,11 +826,10 @@ final class StashStore {
 
     func copyNotes(asList: Bool, to pasteboard: NSPasteboard = .general) {
         let notes = selectedNotesInOrder()
-        let text = notes.map(\.content)
+        guard !asList || Self.canNumber(notes) else { return }
+        let output = asList ? Self.numberedText(notes) : notes.map(\.content)
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        let output = asList
-            ? text.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-            : text.joined(separator: "\n\n")
+            .joined(separator: "\n\n")
         let item = NSPasteboardItem()
         if !output.isEmpty { item.setString(output, forType: .string) }
 

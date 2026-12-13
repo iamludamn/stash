@@ -17,6 +17,7 @@ struct ContentView: View {
     var onRequestTypingFocus: () -> Void
     var onRequestPanelFocus: () -> Void
     var onInsertNote: (UUID) -> Void
+    var onReturn: () -> Void
     var onExecuteActionItem: (String) -> Void
     var borderStyle: PanelBorder.Style = .ink
 
@@ -223,14 +224,15 @@ struct ContentView: View {
             }
             if store.statusBanner != nil {
                 statusMessage
-            } else if let focus = store.keyboardFocusedNoteID, store.editingNoteID == nil {
-                cardActions(for: focus)
+            } else if store.keyboardFocusedNoteID != nil, store.editingNoteID == nil {
+                cardActions
             }
             composerCard(
                 text: $store.composerText,
                 isFocused: $isComposerFocused,
                 height: $composerHeight,
-                placeholder: "Add a note or a prompt",
+                placeholder: store.composerImage == nil ? "Add a note or paste an image" : "Add a caption",
+                attachment: store.composerImage?.preview,
                 focusTrigger: store.composerFocusRequestID,
                 onFocus: { store.composerFocusRequestID += 1 },
                 onSubmit: { _ = store.submitComposer() }
@@ -386,15 +388,17 @@ struct ContentView: View {
         .help("\(page.title) (\(hotkeys.shortcutLabel(for: page.openAction)))")
     }
 
-    private func cardActions(for focus: UUID) -> some View {
+    private var cardActions: some View {
         let count = store.selectedNoteIDs.count
         let separateSelection = store.hasExtendedSelection
-        let quantity = separateSelection ? " 1" : ""
-        let detail = store.pasteTargetName.map { "Paste the focused card to \($0) and remove it from \(PanelPage.stash.title)" }
-            ?? "Copy the focused card and leave it in \(PanelPage.stash.title)"
+        let numbered = store.returnsNumberedList
+        let quantity = numbered ? " \(count) numbered" : (separateSelection ? " 1" : "")
+        let subject = numbered ? "\(count) cards as a numbered list" : "the focused card"
+        let detail = store.pasteTargetName.map { "Paste \(subject) to \($0) and remove from \(PanelPage.stash.title)" }
+            ?? "Copy \(subject) and keep in \(PanelPage.stash.title)"
 
         return HStack(spacing: 12) {
-            Button { onInsertNote(focus) } label: {
+            Button(action: onReturn) {
                 if let target = store.pasteTargetName {
                     ViewThatFits(in: .horizontal) {
                         Text("↩  Paste\(quantity) to \(target)").fixedSize()
@@ -532,6 +536,7 @@ struct ContentView: View {
         isFocused: Binding<Bool>,
         height: Binding<CGFloat>,
         placeholder: String,
+        attachment: NSImage? = nil,
         focusTrigger: Int,
         onFocus: @escaping () -> Void,
         onSubmit: @escaping () -> Void
@@ -545,6 +550,25 @@ struct ContentView: View {
                 .frame(width: 15, height: 15)
                 .padding(.top, 2.5)
                 .accessibilityHidden(true)
+
+            if let attachment {
+                Button {
+                    store.removeComposerImage()
+                } label: {
+                    Image(nsImage: attachment)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 54, height: 42)
+                        .overlay(alignment: .topTrailing) {
+                            Image(systemName: "xmark.circle.fill")
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, .black)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove attached image")
+                .help("Remove attached image")
+            }
 
             ComposerTextView(
                 text: text,

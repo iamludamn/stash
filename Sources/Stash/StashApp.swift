@@ -43,6 +43,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             onInsertNote: { [weak self] noteID in
                 self?.insertNote(noteID)
             },
+            onReturn: { [weak self] in self?.insertFromReturn() },
             onExecuteActionItem: { [weak self] actionID in
                 self?.executeActionPaletteItem(actionID)
             }
@@ -361,6 +362,11 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         let addingToSelection = mods == .command && !shiftHeld && store.panelPage == .stash && isVerticalArrow
         let isReturn = event.keyCode == 36 || event.keyCode == 76
 
+        if mods == .command, !shiftHeld, event.charactersIgnoringModifiers?.lowercased() == "v",
+           store.panelPage == .stash, panelController.panel.firstResponder is SubmittingTextView {
+            return store.pasteComposerImage(from: .general)
+        }
+
         let inEditor = panelController.panel.firstResponder is NSTextView
         if !inEditor {
             if hotkeyManager.matches(event, .preview), let id = store.keyboardFocusedNoteID {
@@ -448,8 +454,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 store.toggleTodoDone(todoID)
                 return true
             }
-            if store.panelPage == .stash, let noteID = store.keyboardFocusedNoteID {
-                if !event.isARepeat { insertNote(noteID) }
+            if store.panelPage == .stash, store.keyboardFocusedNoteID != nil {
+                if !event.isARepeat { insertFromReturn() }
                 return true
             }
             return false
@@ -615,6 +621,11 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Pop, Paste into Original Cursor, Remove Item Only On Success
+
+    private func insertFromReturn() {
+        guard let payload = store.payloadForReturn() else { return }
+        executePopAndPaste(payload: payload)
+    }
 
     private func insertNote(_ id: UUID) {
         guard let payload = store.payloadForInsert(noteID: id) else { return }
