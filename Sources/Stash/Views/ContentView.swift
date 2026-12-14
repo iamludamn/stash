@@ -29,8 +29,6 @@ struct ContentView: View {
     @State private var composerHeight: CGFloat = 20
     @State private var isTodoComposerFocused: Bool = false
     @State private var todoComposerHeight: CGFloat = 20
-    @State private var inlineEditDraft: String = ""
-    @State private var todoEditDraft: String = ""
 
     private func isCompleting(_ note: StashNote) -> Bool {
         note.isDone && store.completingNotes[note.id] == note.updatedAt
@@ -89,6 +87,14 @@ struct ContentView: View {
             .allowsHitTesting(inlinePreview != nil)
         }
         .overlay {
+            if inlinePreview != nil, store.statusBanner != nil {
+                VStack {
+                    Spacer()
+                    statusMessage.background(EatyInk.paper(colorScheme), in: Capsule())
+                        .padding(.bottom, 10)
+                }
+                .allowsHitTesting(false)
+            }
             if store.isShowingShortcutHints && !store.isActionPaletteOpen
                 && store.editingNoteID == nil && store.editingTodoID == nil {
                 ZStack {
@@ -107,16 +113,6 @@ struct ContentView: View {
         .onChange(of: store.completingNotes) { before, after in
             for (id, date) in after where before[id] != date {
                 animateCompletion(id, updatedAt: date)
-            }
-        }
-        .onChange(of: store.editingNoteID) { _, newID in
-            if let id = newID, let note = store.note(for: id) {
-                inlineEditDraft = note.content
-            }
-        }
-        .onChange(of: store.editingTodoID) { _, newID in
-            if let id = newID, let todo = store.document.todos.first(where: { $0.id == id }) {
-                todoEditDraft = todo.title
             }
         }
         .modifier(PanelBorder(shape: panelShape, style: borderStyle))
@@ -158,19 +154,14 @@ struct ContentView: View {
                                     isExpanded: store.expandedNoteIDs.contains(note.id),
                                     isEditing: store.editingNoteID == note.id,
                                     isCompleting: completion,
-                                    editDraft: $inlineEditDraft,
+                                    editDraft: $store.inlineEditDraft,
                                     onSelect: { flags in
                                         onRequestPanelFocus()
                                         store.selectNote(note.id, additive: true, range: flags.contains(.shift))
                                     },
                                     onInsert: { onInsertNote(note.id) },
-                                    onCommitEdit: {
-                                        store.updateNote(id: note.id, content: inlineEditDraft)
-                                        store.editingNoteID = nil
-                                    },
-                                    onCancelEdit: {
-                                        store.editingNoteID = nil
-                                    }
+                                    onCommitEdit: { store.commitInlineEdit() },
+                                    onCancelEdit: { store.cancelInlineEdit() }
                                 )
                                 .padding(.bottom, QueueLayout.rowSpacing)
                                 .opacity(isFading ? 0 : 1)
@@ -254,22 +245,19 @@ struct ContentView: View {
                                 TodoRowView(
                                     todo: todo,
                                     isEditing: store.editingTodoID == todo.id,
-                                    editDraft: $todoEditDraft,
+                                    editDraft: $store.inlineEditDraft,
                                     onToggleDone: {
                                         store.toggleTodoDone(todo.id)
                                         onRequestPanelFocus()
                                     },
                                     onStartEdit: {
-                                        todoEditDraft = todo.title
-                                        store.editingTodoID = todo.id
+                                        guard !store.isEditing else { return }
+                                        store.isPageHeaderFocused = false
+                                        store.keyboardFocusedTodoID = todo.id
+                                        store.beginInlineEdit()
                                     },
-                                    onCommitEdit: {
-                                        store.updateTodo(id: todo.id, title: todoEditDraft)
-                                        store.editingTodoID = nil
-                                    },
-                                    onCancelEdit: {
-                                        store.editingTodoID = nil
-                                    },
+                                    onCommitEdit: { store.commitInlineEdit() },
+                                    onCancelEdit: { store.cancelInlineEdit() },
                                     onCopy: {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(todo.title, forType: .string)
@@ -394,8 +382,18 @@ struct ContentView: View {
         let separateSelection = store.hasExtendedSelection
         let target = store.returnTarget
         let numbered = if case .numbered = target { true } else { false }
-        let quantity = numbered ? " \(count) numbered" : (separateSelection ? " 1" : "")
-        let subject = numbered ? "\(count) cards as a numbered list" : "the focused card"
+        let quantity: String
+        let subject: String
+        if numbered {
+            quantity = " \(count) numbered"
+            subject = "\(count) cards as a numbered list"
+        } else if count == 1 && separateSelection {
+            quantity = " checked"
+            subject = "the checked card"
+        } else {
+            quantity = separateSelection ? " 1" : ""
+            subject = "the focused card"
+        }
         let detail = store.pasteTargetName.map { "Paste \(subject) to \($0) and remove from \(PanelPage.stash.title)" }
             ?? "Copy \(subject) and keep in \(PanelPage.stash.title)"
 

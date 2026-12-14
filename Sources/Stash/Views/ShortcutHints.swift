@@ -30,6 +30,7 @@ struct ShortcutHints: View {
                 row("Close preview", "Release \(hotkeys.shortcutLabel(for: .preview))")
             } else {
                 if inComposer {
+                    if store.editTargetID != nil { row("Edit last item", hotkeys.shortcutLabel(for: .edit)) }
                     row("Focus page tabs", "Tab")
                 } else {
                     listHints
@@ -67,7 +68,7 @@ struct ShortcutHints: View {
                 }
             }
         }
-        if store.hasExtendedSelection { row("Clear multi-selection", "Esc") }
+        if !store.selectedNoteIDs.isEmpty { row("Clear checks", "Esc") }
         if store.canUndo { row("Undo", "⌘Z") }
     }
 

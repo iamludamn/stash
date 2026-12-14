@@ -82,7 +82,7 @@ struct PageNavigationTests {
         #expect(store.todoComposerText == "Shelf draft")
     }
 
-    @Test func navigationFromComposerTargetsTheSelectedCardForInsert() throws {
+    @Test func navigationFromComposerFocusesWithoutChecking() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = StashStore(storageDirectory: directory)
@@ -96,7 +96,8 @@ struct PageNavigationTests {
         #expect(!store.moveKeyboardFocus(up: false, fromComposer: true))
         #expect(store.selectedNoteIDs.isEmpty)
         #expect(store.moveKeyboardFocus(up: true, fromComposer: true))
-        #expect(store.selectedNoteIDs == [last.id])
+        #expect(store.selectedNoteIDs.isEmpty)
+        #expect(store.keyboardFocusedNoteID == last.id)
         #expect(!store.moveKeyboardFocus(up: false, fromComposer: false))
         #expect(store.selectedNoteIDs.isEmpty)
         #expect(!store.hasAnyKeyboardFocus)
@@ -105,13 +106,16 @@ struct PageNavigationTests {
         #expect(!store.moveKeyboardFocus(up: false, fromComposer: true))
         #expect(store.composerFocusRequestID == 2)
         #expect(store.moveKeyboardFocus(up: true, fromComposer: true))
-        #expect(store.selectedNoteIDs == [last.id])
+        #expect(store.selectedNoteIDs.isEmpty)
+        #expect(store.keyboardFocusedNoteID == last.id)
         #expect(store.moveKeyboardFocus(up: true, fromComposer: false))
-        #expect(store.selectedNoteIDs == [first.id])
+        #expect(store.selectedNoteIDs.isEmpty)
+        #expect(store.keyboardFocusedNoteID == first.id)
         let focusedID = try #require(store.keyboardFocusedNoteID)
         #expect(store.payloadForInsert(noteID: focusedID)?.ids == [first.id])
         #expect(store.moveKeyboardFocus(up: true, fromComposer: false))
-        #expect(store.selectedNoteIDs == [first.id])
+        #expect(store.selectedNoteIDs.isEmpty)
+        #expect(store.keyboardFocusedNoteID == first.id)
         #expect(!store.isPageHeaderFocused)
         store.prepareForPanelOpening()
         #expect(store.stashScrollToEndRequestID == 2)

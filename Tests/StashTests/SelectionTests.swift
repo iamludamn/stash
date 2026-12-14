@@ -55,7 +55,8 @@ struct SelectionTests {
         store.selectNote(image.id)
         store.selectNote(skipped.id, additive: true)
         store.toggleFocusedNoteSelection()
-        #expect(store.payloadForReturn() == nil)
+        #expect(store.payloadForReturn()?.ids == [image.id])
+        #expect(store.payloadForReturn()?.imageData == Data([1]))
     }
 
     @Test func singleAndMultipleSelectionsShareActions() throws {
@@ -77,7 +78,8 @@ struct SelectionTests {
         #expect(actions.contains("note.copy"))
         #expect(actions.contains("note.delete"))
         #expect(actions.contains("note.popInsert"))
-        #expect(!actions.contains("note.edit"))
+        #expect(actions.contains("note.edit"))
+        #expect(store.editTargetID == middle.id)
         #expect(store.payloadForInsert()?.text == "First\n\nLast")
         #expect(store.document.notes.count == 3)
 
@@ -124,7 +126,8 @@ struct SelectionTests {
         let last = try #require(store.appendNote(content: "Last", sourceApp: nil))
 
         #expect(store.moveKeyboardFocus(up: true, fromComposer: true))
-        #expect(store.selectedNoteIDs == [last.id])
+        #expect(store.selectedNoteIDs.isEmpty)
+        #expect(store.keyboardFocusedNoteID == last.id)
         #expect(store.moveKeyboardFocus(up: true, fromComposer: false, extendingSelection: true))
         #expect(store.selectedNoteIDs == [middle.id, last.id])
         #expect(store.moveKeyboardFocus(up: true, fromComposer: false, extendingSelection: true))

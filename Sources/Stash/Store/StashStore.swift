@@ -26,7 +26,8 @@ final class StashStore {
     var keyboardFocusedTodoID: UUID?
     var isPageHeaderFocused: Bool = false
     var expandedNoteIDs: Set<UUID> = []
-    var editingNoteID: UUID?
+    private(set) var editingNoteID: UUID?
+    var inlineEditDraft = ""
     private(set) var copyFeedbackID = 0
     private(set) var actionFeedbackID = 0
     private(set) var preview: Preview? {
@@ -56,7 +57,7 @@ final class StashStore {
     private(set) var panelPage: PanelPage = .stash
     var todoComposerText: String = ""
     var todoFocusRequestID: Int = 0
-    var editingTodoID: UUID?
+    private(set) var editingTodoID: UUID?
 
     var statusBanner: String?
     private(set) var isStorageCorrupted: Bool = false
@@ -147,8 +148,7 @@ final class StashStore {
         closePreview()
         clearSelection()
         isPageHeaderFocused = !focusComposer
-        editingNoteID = nil
-        editingTodoID = nil
+        cancelInlineEdit()
         closeActionPalette()
         if focusComposer { requestPageComposerFocus() }
     }
@@ -199,21 +199,22 @@ final class StashStore {
         actionFeedbackID += 1
     }
 
-    func updateTodo(id: UUID, title: String) {
+    @discardableResult
+    func updateTodo(id: UUID, title: String) -> Bool {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let idx = document.todos.firstIndex(where: { $0.id == id }) else { return }
+        guard let idx = document.todos.firstIndex(where: { $0.id == id }) else { return false }
         if trimmed.isEmpty {
-            _ = deleteTodo(id)
-            return
+            return deleteTodo(id)
         }
-        guard document.todos[idx].title != trimmed else { return }
+        guard document.todos[idx].title != trimmed else { return true }
         let snapshot = document
         document.todos[idx].title = trimmed
         document.todos[idx].updatedAt = Date()
         guard saveUndoableChange(from: snapshot, action: "Edited item") else {
             flashStatus("Failed to save item")
-            return
+            return false
         }
+        return true
     }
 
     @discardableResult
@@ -452,20 +453,86 @@ final class StashStore {
         return "shot-\(f.string(from: Date()))-\(suffix).png"
     }
 
+    // MARK: - Inline editing
+
+    var isEditing: Bool { editingNoteID != nil || editingTodoID != nil }
+
+    var composerHasDraft: Bool {
+        panelPage == .stash ? !composerText.isEmpty || composerImage != nil : !todoComposerText.isEmpty
+    }
+
+    /// An empty composer is adjacent to the last visible row. A page tab has
+    /// no implicit edit target, and a draft always belongs to the text editor.
+    var editTargetID: UUID? {
+        guard !isPageHeaderFocused else { return nil }
+        let ids = panelPage == .stash ? orderedVisibleNoteIDs : visibleTodos.map(\.id)
+        if let focus = panelPage == .stash ? keyboardFocusedNoteID : keyboardFocusedTodoID {
+            return ids.contains(focus) ? focus : nil
+        }
+        return composerHasDraft ? nil : ids.last
+    }
+
+    func beginInlineEdit() {
+        guard !isEditing, preview == nil, removedNotes == nil else { return }
+        guard let id = editTargetID else {
+            let empty = panelPage == .stash ? visibleNotes.isEmpty : visibleTodos.isEmpty
+            flashStatus(empty ? "No items to edit" : "Focus a row to edit")
+            return
+        }
+        closeActionPalette()
+        if panelPage == .stash, let note = note(for: id) {
+            if keyboardFocusedNoteID != id { focusNote(id) }
+            inlineEditDraft = note.content
+            editingNoteID = id
+        } else if panelPage == .shelf, let todo = visibleTodos.first(where: { $0.id == id }) {
+            keyboardFocusedTodoID = id
+            inlineEditDraft = todo.title
+            editingTodoID = id
+        }
+    }
+
+    func cancelInlineEdit() {
+        editingNoteID = nil
+        editingTodoID = nil
+        inlineEditDraft = ""
+    }
+
+    @discardableResult
+    func commitInlineEdit() -> Bool {
+        let saved: Bool
+        if let id = editingNoteID {
+            saved = updateNote(id: id, content: inlineEditDraft)
+        } else if let id = editingTodoID {
+            saved = updateTodo(id: id, title: inlineEditDraft)
+        } else {
+            return false
+        }
+        if saved { cancelInlineEdit() }
+        return saved
+    }
+
     // MARK: - Selection
 
-    func selectNote(_ id: UUID, additive: Bool = false, range: Bool = false) {
-        guard orderedVisibleNoteIDs.contains(id) else { return }
+    /// The raised row is independent of the explicit checks.
+    private func focusNote(_ id: UUID) {
         keyboardSelectionSteps.removeAll()
         isPageHeaderFocused = false
         keyboardFocusedTodoID = nil
         keyboardFocusedNoteID = id
-        if range, let anchor = lastSelectedNoteID {
+        lastSelectedNoteID = id
+    }
+
+    func selectNote(_ id: UUID, additive: Bool = false, range: Bool = false) {
+        guard orderedVisibleNoteIDs.contains(id) else { return }
+        let anchor = lastSelectedNoteID
+        focusNote(id)
+        if range, let anchor {
             let all = orderedVisibleNoteIDs
             if let i1 = all.firstIndex(of: anchor), let i2 = all.firstIndex(of: id) {
                 let lower = min(i1, i2)
                 let upper = max(i1, i2)
                 selectedNoteIDs = Set(all[lower...upper])
+                lastSelectedNoteID = anchor
                 return
             }
         }
@@ -473,20 +540,22 @@ final class StashStore {
         if additive {
             if selectedNoteIDs.contains(id) {
                 selectedNoteIDs.remove(id)
-                keyboardFocusedNoteID = orderedVisibleNoteIDs.first(where: selectedNoteIDs.contains)
             } else {
                 selectedNoteIDs.insert(id)
             }
-            lastSelectedNoteID = id
         } else {
             selectedNoteIDs = [id]
-            lastSelectedNoteID = id
         }
     }
 
-    func clearSelection() {
+    func clearChecks() {
         selectedNoteIDs.removeAll()
         keyboardSelectionSteps.removeAll()
+        lastSelectedNoteID = keyboardFocusedNoteID
+    }
+
+    func clearSelection() {
+        clearChecks()
         lastSelectedNoteID = nil
         keyboardFocusedNoteID = nil
         keyboardFocusedTodoID = nil
@@ -506,15 +575,6 @@ final class StashStore {
         selectedNoteIDs.count > 1 || (selectedNoteIDs.count == 1 && selectedNoteIDs.first != keyboardFocusedNoteID)
     }
 
-    func cancelExtendedSelection() {
-        guard hasExtendedSelection else { return }
-        if let focus = keyboardFocusedNoteID {
-            selectNote(focus)
-        } else {
-            clearSelection()
-        }
-    }
-
     // Deliberate list deletion advances focus. Pasting and background changes
     // use deleteNotes directly and must not select a new card.
     @discardableResult
@@ -522,7 +582,7 @@ final class StashStore {
         let isStash = panelPage == .stash
         let order = isStash ? orderedVisibleNoteIDs : visibleTodos.map(\.id)
         let focus = isStash ? keyboardFocusedNoteID : keyboardFocusedTodoID
-        let targets: Set<UUID> = isStash ? selectedNoteIDs.intersection(order) : focus.map { [$0] } ?? []
+        let targets: Set<UUID> = isStash ? Set(actionNotes.map(\.id)) : focus.map { [$0] } ?? []
         guard !targets.isEmpty else { return false }
 
         let anchor = focus.flatMap { order.firstIndex(of: $0) } ?? order.startIndex
@@ -536,7 +596,7 @@ final class StashStore {
         }
         clearSelection()
         if let next {
-            if isStash { selectNote(next) } else { keyboardFocusedTodoID = next }
+            if isStash { focusNote(next) } else { keyboardFocusedTodoID = next }
         } else {
             isPageHeaderFocused = true
         }
@@ -546,7 +606,6 @@ final class StashStore {
     func toggleFocusedNoteSelection() {
         guard panelPage == .stash, let id = keyboardFocusedNoteID else { return }
         selectNote(id, additive: true)
-        keyboardFocusedNoteID = id
     }
 
     func prepareForPanelOpening() {
@@ -591,12 +650,13 @@ final class StashStore {
         isPageHeaderFocused = false
 
         guard ids.indices.contains(nextIndex) else {
-            clearSelection()
+            keyboardSelectionSteps.removeAll()
             requestPageComposerFocus()
             return false
         }
         if panelPage == .stash && addingToSelection {
             let id = ids[nextIndex]
+            if selectedNoteIDs.isEmpty, let focusedID { selectedNoteIDs.insert(focusedID) }
             if let step = keyboardSelectionSteps.last, step.to == focusedID, step.from == id {
                 keyboardSelectionSteps.removeLast()
                 if step.added { selectedNoteIDs.remove(step.to) }
@@ -609,8 +669,10 @@ final class StashStore {
             }
             keyboardFocusedNoteID = id
             lastSelectedNoteID = id
+        } else if panelPage == .stash && extendingSelection {
+            selectNote(ids[nextIndex], range: true)
         } else if panelPage == .stash {
-            selectNote(ids[nextIndex], range: extendingSelection)
+            focusNote(ids[nextIndex])
         } else {
             keyboardFocusedTodoID = ids[nextIndex]
         }
@@ -670,7 +732,7 @@ final class StashStore {
             return false
         }
         showPage(.stash)
-        selectNote(id)
+        focusNote(id)
         return true
     }
 
@@ -683,7 +745,7 @@ final class StashStore {
             }
         }
         let recent = StashActionItem(id: "panel.recent", title: "Recently Removed…", systemImage: "clock.arrow.circlepath")
-        let notes = panelPage == .stash ? selectedNotesInOrder() : []
+        let notes = actionNotes
         if !notes.isEmpty {
             var items: [StashActionItem] = []
             let imageCount = notes.count(where: { $0.imagePath != nil })
@@ -711,9 +773,12 @@ final class StashStore {
                     systemImage: "tray.full"
                 ))
             }
-            if notes.count == 1, let note = notes.first {
-                items.append(StashActionItem(id: "note.edit", title: "Edit", systemImage: "pencil"))
+            if let focus = editTargetID {
+                let title = notes.count == 1 && notes.first?.id == focus ? "Edit" : "Edit Focused Card"
+                items.append(StashActionItem(id: "note.edit", title: title, systemImage: "pencil"))
                 items.append(StashActionItem(id: "note.editWindow", title: "Edit in New Window", systemImage: "macwindow"))
+            }
+            if notes.count == 1, let note = notes.first {
                 if note.imagePath != nil {
                     items.append(StashActionItem(id: "note.annotate", title: "Annotate…", systemImage: "pencil.tip.crop.circle"))
                 }
@@ -755,6 +820,10 @@ final class StashStore {
         if completedTodoCount > 0 {
             items.append(StashActionItem(id: "panel.clearDoneTodos", title: "Clear Completed in \(PanelPage.shelf.title)", systemImage: "trash.slash"))
         }
+        if editTargetID != nil {
+            items.append(StashActionItem(id: panelPage == .stash ? "note.edit" : "todo.edit",
+                                         title: "Edit Last Item", systemImage: "pencil"))
+        }
         items.append(StashActionItem(id: "panel.copyAllMarkdown", title: "Copy All as Markdown", systemImage: "doc.text"))
         items.append(StashActionItem(id: "panel.revealFiles", title: "Reveal Local Files in Finder", systemImage: "folder"))
         items.append(StashActionItem(id: "panel.settings", title: "Settings…", systemImage: "gearshape"))
@@ -766,6 +835,7 @@ final class StashStore {
         if panelPage == .stash {
             let count = selectedNotesInOrder().count
             if count > 0 { return count == 1 ? "Selected Item" : "\(count) Selected" }
+            if keyboardFocusedNoteID != nil { return "Focused Card" }
         }
         if keyboardFocusedTodoID != nil {
             return "Item Actions"
@@ -805,6 +875,14 @@ final class StashStore {
         visibleNotes.filter { selectedNoteIDs.contains($0.id) }
     }
 
+    /// Copy, delete and insert use explicit checks first. Never substitute an
+    /// unrelated focused row if checked rows became hidden or unavailable.
+    var actionNotes: [StashNote] {
+        guard panelPage == .stash else { return [] }
+        if !selectedNoteIDs.isEmpty { return selectedNotesInOrder() }
+        return visibleNotes.filter { $0.id == keyboardFocusedNoteID }
+    }
+
     private static func canNumber(_ notes: [StashNote]) -> Bool {
         notes.count > 1 && notes.allSatisfy {
             $0.imagePath == nil && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -817,22 +895,23 @@ final class StashStore {
 
     enum ReturnTarget {
         case numbered([StashNote])
-        case focused(UUID)
+        case single(UUID)
     }
 
     var returnTarget: ReturnTarget? {
-        guard let focus = keyboardFocusedNoteID else { return nil }
-        let notes = selectedNotesInOrder()
+        let notes = actionNotes
+        if notes.count == 1, let note = notes.first { return .single(note.id) }
         if Self.canNumber(notes) { return .numbered(notes) }
-        guard selectedNoteIDs.isEmpty || selectedNoteIDs.contains(focus) else { return nil }
-        return .focused(focus)
+        // A mixed selection keeps the original one-card insert behavior.
+        guard let focus = keyboardFocusedNoteID, notes.contains(where: { $0.id == focus }) else { return nil }
+        return .single(focus)
     }
 
     func payloadForReturn() -> (text: String, imageData: Data?, ids: Set<UUID>)? {
         switch returnTarget {
         case .numbered(let notes):
             return (Self.numberedText(notes), nil, Set(notes.map(\.id)))
-        case .focused(let id):
+        case .single(let id):
             return payloadForInsert(noteID: id)
         case nil:
             flashStatus("Focus a selected card to paste")
@@ -841,7 +920,7 @@ final class StashStore {
     }
 
     func payloadForInsert(noteID: UUID? = nil) -> (text: String, imageData: Data?, ids: Set<UUID>)? {
-        let notes = noteID.map { id in visibleNotes.filter { $0.id == id } } ?? selectedNotesInOrder()
+        let notes = noteID.map { id in visibleNotes.filter { $0.id == id } } ?? actionNotes
         guard !notes.isEmpty else { return nil }
         let imageNotes = notes.filter { $0.imagePath != nil }
         if imageNotes.count > 1 {
@@ -861,7 +940,7 @@ final class StashStore {
     }
 
     func copyNotes(asList: Bool, to pasteboard: NSPasteboard = .general) {
-        let notes = selectedNotesInOrder()
+        let notes = actionNotes
         guard !asList || Self.canNumber(notes) else { return }
         let output = asList ? Self.numberedText(notes) : notes.map(\.content)
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -931,21 +1010,22 @@ final class StashStore {
         }
     }
 
-    func updateNote(id: UUID, content: String) {
+    @discardableResult
+    func updateNote(id: UUID, content: String) -> Bool {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let idx = document.notes.firstIndex(where: { $0.id == id }) else { return }
+        guard let idx = document.notes.firstIndex(where: { $0.id == id }) else { return false }
         if trimmed.isEmpty && document.notes[idx].imagePath == nil {
-            _ = deleteNotes([id])
-            return
+            return deleteNotes([id])
         }
-        guard document.notes[idx].content != trimmed else { return }
+        guard document.notes[idx].content != trimmed else { return true }
         let snapshot = document
         document.notes[idx].content = trimmed
         document.notes[idx].updatedAt = Date()
         guard saveUndoableChange(from: snapshot, action: "Edited note") else {
             flashStatus("Failed to save edit")
-            return
+            return false
         }
+        return true
     }
 
     func mergeNotes() {
@@ -979,8 +1059,8 @@ final class StashStore {
             return
         }
 
-        selectedNoteIDs = [keepID]
-        lastSelectedNoteID = keepID
+        clearChecks()
+        focusNote(keepID)
         expandedNoteIDs.insert(keepID)
     }
 
