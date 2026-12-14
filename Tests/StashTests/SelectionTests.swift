@@ -4,6 +4,44 @@ import Testing
 
 @MainActor
 struct SelectionTests {
+    @Test func delayedPasteRemovesOnlyUnchangedCardsAndUndoesAsOneBatch() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let edited = try #require(store.appendNote(content: "Old", sourceApp: nil))
+        let first = try #require(store.appendNote(content: "A", sourceApp: nil))
+        let last = try #require(store.appendNote(content: "B", sourceApp: nil))
+        store.selectAllVisibleNotes()
+        let sent = try #require(store.payloadForReturn())
+        #expect(sent.text == "1. Old\n2. A\n3. B")
+        try #require(store.updateNote(id: edited.id, content: "New"))
+        let beforeCallback = store.document.notes
+        let unchanged = store.unchangedIDs(afterSending: sent)
+        #expect(unchanged == [first.id, last.id])
+        try #require(store.deleteNotes(unchanged, action: "Inserted"))
+        #expect(StashStore(storageDirectory: directory).document.notes.map(\.content) == ["New"])
+        #expect(store.unchangedIDs(afterSending: sent).isEmpty)
+        try #require(store.undoLastChange())
+        #expect(StashStore(storageDirectory: directory).document.notes == beforeCallback)
+    }
+
+    @Test func delayedPasteProtectsActiveEditsAndReplacedImageBytes() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let photo = try #require(store.appendScreenshot(pngData: Data([1]), caption: "Photo"))
+        store.selectNote(photo.id)
+        let sent = try #require(store.payloadForReturn())
+        #expect(store.unchangedIDs(afterSending: sent) == [photo.id])
+        store.beginInlineEdit()
+        store.inlineEditDraft = "Editing"
+        #expect(store.unchangedIDs(afterSending: sent).isEmpty)
+        store.cancelInlineEdit()
+        let url = try #require(store.imageURL(for: photo))
+        try Data([2]).write(to: url)
+        #expect(store.unchangedIDs(afterSending: sent).isEmpty)
+    }
+
     @Test func previewPreservesDiscontinuousSelectionAndUsesFocusedCard() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

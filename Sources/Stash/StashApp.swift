@@ -314,7 +314,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 return false
             }
             withAnimation(.easeOut(duration: 0.12)) {
-                store.toggleActionPalette()
+                store.toggleActionPalette(fromComposer: panelController.panel.firstResponder is SubmittingTextView)
             }
             if store.isActionPaletteOpen {
                 panelController.panel.makeFirstResponder(panelController.panel)
@@ -347,7 +347,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             if event.keyCode == 53 && !shiftHeld { // Esc closes palette only
                 guard !event.isARepeat else { return true }
                 withAnimation(.easeOut(duration: 0.12)) {
-                    store.closeActionPalette()
+                    store.cancelActionPalette()
                 }
                 return true
             }
@@ -660,7 +660,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         executePopAndPaste(payload: payload)
     }
 
-    private func executePopAndPaste(payload: (text: String, imageData: Data?, ids: Set<UUID>)) {
+    private func executePopAndPaste(payload: StashStore.InsertPayload) {
         let stashStoleFocus = NSApp.isActive
         panelController.hide()
 
@@ -672,8 +672,10 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             switch outcome {
             case .inserted(let name):
-                if self.store.deleteNotes(payload.ids, action: "Inserted") {
-                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · Removed from \(PanelPage.stash.title)", event: .paste)
+                let unchanged = self.store.unchangedIDs(afterSending: payload)
+                if !unchanged.isEmpty, self.store.deleteNotes(unchanged, action: "Inserted") {
+                    let detail = unchanged == payload.ids ? "Removed from \(PanelPage.stash.title)" : "Edited cards kept"
+                    self.panelController.showCapturedHUD(text: "Pasted to \(name) · \(detail)", event: .paste)
                 } else {
                     self.panelController.showCapturedHUD(text: "Pasted to \(name) · Still in \(PanelPage.stash.title)")
                 }
@@ -700,7 +702,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             switch outcome {
             case .inserted(let targetName):
-                self.store.toggleDone(ids: payload.ids)
+                self.store.toggleDone(ids: self.store.unchangedIDs(afterSending: payload))
                 self.panelController.showCapturedHUD(text: "Inserted → \(targetName)")
             case .copiedWithoutInput:
                 self.store.pasteTargetName = nil

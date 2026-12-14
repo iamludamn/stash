@@ -41,6 +41,7 @@ final class StashStore {
     // Contextual Cmd+K Action Palette
     var isShowingShortcutHints = false
     var isActionPaletteOpen: Bool = false
+    private var paletteFromComposer = false
     var actionPaletteIndex: Int = 0
     var showCompleted: Bool = false
     var alwaysOnTop: Bool = true
@@ -843,16 +844,23 @@ final class StashStore {
         return "Actions"
     }
 
-    func toggleActionPalette() {
+    func toggleActionPalette(fromComposer: Bool = false) {
         if isActionPaletteOpen {
-            closeActionPalette()
+            cancelActionPalette()
         } else {
+            paletteFromComposer = fromComposer
             actionPaletteIndex = 0
             isActionPaletteOpen = true
         }
     }
 
+    func cancelActionPalette() {
+        if paletteFromComposer { requestPageComposerFocus() }
+        closeActionPalette()
+    }
+
     func closeActionPalette() {
+        paletteFromComposer = false
         isActionPaletteOpen = false
         removedNotes = nil
         actionPaletteIndex = 0
@@ -907,10 +915,28 @@ final class StashStore {
         return .single(focus)
     }
 
-    func payloadForReturn() -> (text: String, imageData: Data?, ids: Set<UUID>)? {
+    struct InsertPayload {
+        let text: String
+        let imageData: Data?
+        let notes: [StashNote]
+        var ids: Set<UUID> { Set(notes.map(\.id)) }
+    }
+
+    /// The external app may take time to accept the paste. Never consume an
+    /// edit made while waiting, even when it kept the same card identifier.
+    func unchangedIDs(afterSending payload: InsertPayload) -> Set<UUID> {
+        let sent = Set(payload.notes)
+        return Set(document.notes.compactMap { note in
+            guard sent.contains(note), note.id != editingNoteID else { return nil }
+            if note.imagePath != nil, imageData(for: note) != payload.imageData { return nil }
+            return note.id
+        })
+    }
+
+    func payloadForReturn() -> InsertPayload? {
         switch returnTarget {
         case .numbered(let notes):
-            return (Self.numberedText(notes), nil, Set(notes.map(\.id)))
+            return InsertPayload(text: Self.numberedText(notes), imageData: nil, notes: notes)
         case .single(let id):
             return payloadForInsert(noteID: id)
         case nil:
@@ -919,7 +945,7 @@ final class StashStore {
         }
     }
 
-    func payloadForInsert(noteID: UUID? = nil) -> (text: String, imageData: Data?, ids: Set<UUID>)? {
+    func payloadForInsert(noteID: UUID? = nil) -> InsertPayload? {
         let notes = noteID.map { id in visibleNotes.filter { $0.id == id } } ?? actionNotes
         guard !notes.isEmpty else { return nil }
         let imageNotes = notes.filter { $0.imagePath != nil }
@@ -936,7 +962,7 @@ final class StashStore {
             flashStatus("Screenshot unavailable — cards kept")
             return nil
         }
-        return (text, imgData, Set(notes.map(\.id)))
+        return InsertPayload(text: text, imageData: imgData, notes: notes)
     }
 
     func copyNotes(asList: Bool, to pasteboard: NSPasteboard = .general) {

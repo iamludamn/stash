@@ -15,7 +15,7 @@ struct PanelKeyboardTests {
         let controller = FloatingPanelController(rootView: EmptyView())
         let composer = SubmittingTextView()
         let editor = NSTextView()
-        var inserted: (text: String, imageData: Data?, ids: Set<UUID>)?
+        var inserted: StashStore.InsertPayload?
 
         init() throws {
             store = StashStore(storageDirectory: directory)
@@ -35,14 +35,84 @@ struct PanelKeyboardTests {
 
         @discardableResult
         func send(_ code: Int, _ flags: NSEvent.ModifierFlags = [], repeatKey: Bool = false) -> Bool {
-            let text = [kVK_ANSI_E: "e", kVK_ANSI_K: "k", kVK_Return: "\r", kVK_Space: " "][code] ?? ""
-            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
-                timestamp: 1, windowNumber: controller.panel.windowNumber, context: nil,
-                characters: text, charactersIgnoringModifiers: text, isARepeat: repeatKey, keyCode: UInt16(code))!
-            return controller.onKeyEvent?(event) == true
+            PanelKeyboardTests.send(code, flags, repeatKey: repeatKey, to: controller)
         }
 
         func edit() -> Bool { send(kVK_ANSI_E, .command) }
+    }
+
+    private static func send(_ code: Int, _ flags: NSEvent.ModifierFlags = [],
+                             repeatKey: Bool = false, to controller: FloatingPanelController) -> Bool {
+        let text = [kVK_ANSI_E: "e", kVK_ANSI_K: "k", kVK_Return: "\r", kVK_Space: " "][code] ?? ""
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+            timestamp: 1, windowNumber: controller.panel.windowNumber, context: nil,
+            characters: text, charactersIgnoringModifiers: text, isARepeat: repeatKey, keyCode: UInt16(code))!
+        return controller.onKeyEvent?(event) == true
+    }
+
+    @Test(.serialized, arguments: [PanelPage.stash, .shelf])
+    func mountedPanelKeepsFocusInTheRequestedEditor(page: PanelPage) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = StashStore(storageDirectory: directory)
+        let app = StashAppDelegate()
+        store.appendNote(content: "Original", sourceApp: nil)
+        store.addTodo(title: "Original")
+        let root = ContentView(store: store, hotkeys: GlobalHotkeyManager(), onRequestTypingFocus: {},
+                               onRequestPanelFocus: {}, onInsertNote: { _ in }, onReturn: {},
+                               onExecuteActionItem: { _ in })
+        let controller = FloatingPanelController(rootView: root)
+        defer {
+            controller.stop()
+            withExtendedLifetime(app) {}
+            try? FileManager.default.removeItem(at: directory)
+        }
+        app.connectPanel(controller, store: store, onReturn: {})
+        let panel = controller.panel
+        let view = try #require(panel.contentView)
+        func flush() async throws {
+            // Let SwiftUI mount the field editor and drain pending responder changes.
+            for _ in 0..<4 {
+                view.needsLayout = true
+                view.layoutSubtreeIfNeeded()
+                view.displayIfNeeded()
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            try #require(!panel.isVisible)
+        }
+        try await flush()
+        store.showPage(page, focusComposer: true)
+        try await flush()
+        let composer = try #require(panel.firstResponder as? SubmittingTextView)
+        composer.insertText("草稿", replacementRange: NSRange(location: 0, length: 0))
+        let selection = NSRange(location: 1, length: 1)
+        composer.setSelectedRange(selection)
+        try #require(Self.send(kVK_ANSI_K, .command, to: controller))
+        try await flush()
+        try #require(Self.send(kVK_Escape, to: controller))
+        try await flush()
+        #expect(panel.firstResponder === composer)
+        #expect(composer.string == "草稿")
+        #expect(composer.selectedRange() == selection)
+        composer.insertText("", replacementRange: NSRange(location: 0, length: 2))
+        try await flush()
+        try #require(Self.send(kVK_UpArrow, to: controller))
+        try await flush()
+        // No run loop turn between leaving the last row and starting the edit.
+        try #require(Self.send(kVK_DownArrow, to: controller))
+        try #require(Self.send(kVK_ANSI_E, .command, to: controller))
+        try await flush()
+        let editor = try #require(panel.firstResponder as? NSTextView)
+        try #require(!(editor is SubmittingTextView))
+        editor.insertText("改写", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        try await flush()
+        #expect(store.inlineEditDraft == "改写")
+        #expect(composer.string.isEmpty)
+        try #require(Self.send(kVK_Return, to: controller))
+        try await flush()
+        #expect(!store.isEditing)
+        let disk = StashStore(storageDirectory: directory)
+        #expect(disk.visibleNotes.first?.content == (page == .stash ? "改写" : "Original"))
+        #expect(disk.visibleTodos.first?.title == (page == .shelf ? "改写" : "Original"))
     }
 
     @Test func arrowsKeepChecksAndReturnUsesOnlyChecks() throws {

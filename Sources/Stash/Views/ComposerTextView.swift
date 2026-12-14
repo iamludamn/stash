@@ -11,6 +11,7 @@ struct ComposerTextView: NSViewRepresentable {
     @Binding var contentHeight: CGFloat
     var placeholder: String
     var focusTrigger: Int
+    var canTakeFocus: () -> Bool = { true }
     var draftUndoManager: UndoManager? = nil
     var hasAttachment = false
     var minHeight: CGFloat = 20
@@ -74,7 +75,10 @@ struct ComposerTextView: NSViewRepresentable {
         context.coordinator.recalculateHeight(for: textView)
         if context.coordinator.lastFocusTrigger != focusTrigger {
             context.coordinator.lastFocusTrigger = focusTrigger
-            DispatchQueue.main.async {
+            // A later key can start editing or change pages before this turn.
+            DispatchQueue.main.async { [weak coordinator = context.coordinator, weak textView] in
+                guard let coordinator, let textView, coordinator.lastFocusTrigger == focusTrigger,
+                      coordinator.parent.canTakeFocus() else { return }
                 textView.window?.makeFirstResponder(textView)
             }
         }

@@ -219,6 +219,7 @@ struct ContentView: View {
                 cardActions
             }
             composerCard(
+                page: .stash,
                 text: $store.composerText,
                 isFocused: $isComposerFocused,
                 height: $composerHeight,
@@ -289,6 +290,7 @@ struct ContentView: View {
 
             statusMessage
             composerCard(
+                page: .shelf,
                 text: $store.todoComposerText,
                 isFocused: $isTodoComposerFocused,
                 height: $todoComposerHeight,
@@ -457,7 +459,7 @@ struct ContentView: View {
                 .contentShape(Rectangle())
                 .onTapGesture {
                     withAnimation(.easeOut(duration: 0.12)) {
-                        store.closeActionPalette()
+                        store.cancelActionPalette()
                     }
                 }
                 .accessibilityHidden(true)
@@ -535,6 +537,7 @@ struct ContentView: View {
     // MARK: - Bottom Composer Card (Compact Single-Line, Auto-Grows on Multi-Line)
 
     private func composerCard(
+        page: PanelPage,
         text: Binding<String>,
         isFocused: Binding<Bool>,
         height: Binding<CGFloat>,
@@ -580,6 +583,10 @@ struct ContentView: View {
                 contentHeight: height,
                 placeholder: placeholder,
                 focusTrigger: focusTrigger,
+                canTakeFocus: { [store] in
+                    store.panelPage == page && !store.hasAnyKeyboardFocus && !store.isEditing
+                        && !store.isActionPaletteOpen && store.previewNoteID == nil
+                },
                 draftUndoManager: undoManager,
                 hasAttachment: attachment != nil,
                 onSubmit: onSubmit
