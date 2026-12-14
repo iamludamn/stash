@@ -665,8 +665,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         panelController.hide()
 
         bridge.pasteIntoActiveCursor(
-            text: payload.text,
-            imageData: payload.imageData,
+            payload: payload,
             stashStoleFocus: stashStoleFocus
         ) { [weak self] outcome in
             guard let self else { return }
@@ -679,13 +678,17 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
                 } else {
                     self.panelController.showCapturedHUD(text: "Pasted to \(name) · Still in \(PanelPage.stash.title)")
                 }
+            case .unconfirmed:
+                self.panelController.showCapturedHUD(text: "Check pasted images · Cards kept")
             case .copiedWithoutInput:
                 self.panelController.showWithoutStealingFocus()
                 self.store.pasteTargetName = nil
-                self.store.flashStatus("No focused input — copied & kept")
+                self.store.flashStatus(payload.images.count > 1
+                    ? "Copied · Focus T3 first, then use Return here for all images"
+                    : "No focused input — copied & kept")
             case .incomplete:
                 self.panelController.showWithoutStealingFocus()
-                self.store.flashStatus("Paste incomplete — card kept")
+                self.store.flashStatus("Paste incomplete — cards kept")
             }
         }
     }
@@ -695,8 +698,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         let stashStoleFocus = NSApp.isActive
 
         bridge.pasteIntoActiveCursor(
-            text: payload.text,
-            imageData: payload.imageData,
+            payload: payload,
             stashStoleFocus: stashStoleFocus
         ) { [weak self] outcome in
             guard let self else { return }
@@ -704,11 +706,15 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             case .inserted(let targetName):
                 self.store.toggleDone(ids: self.store.unchangedIDs(afterSending: payload))
                 self.panelController.showCapturedHUD(text: "Inserted → \(targetName)")
+            case .unconfirmed:
+                self.panelController.showCapturedHUD(text: "Check pasted images · Cards kept")
             case .copiedWithoutInput:
                 self.store.pasteTargetName = nil
-                self.store.flashStatus("No focused input — copied & kept")
+                self.store.flashStatus(payload.images.count > 1
+                    ? "Copied · Focus T3 first, then use Return here for all images"
+                    : "No focused input — copied & kept")
             case .incomplete:
-                self.store.flashStatus("Paste incomplete — card kept")
+                self.store.flashStatus("Paste incomplete — cards kept")
             }
         }
     }

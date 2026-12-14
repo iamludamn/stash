@@ -22,6 +22,7 @@ enum SmartCaptureOutcome: Sendable {
 
 enum PasteOutcome: Sendable {
     case inserted(appName: String)
+    case unconfirmed
     case copiedWithoutInput
     case incomplete
 }
@@ -210,6 +211,10 @@ final class AccessibilityBridge {
     }
 
     private func selectedRangeLength(on element: AXUIElement) -> Int? {
+        selectedRange(on: element)?.length
+    }
+
+    private func selectedRange(on element: AXUIElement) -> CFRange? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
               let cf = value,
@@ -218,7 +223,7 @@ final class AccessibilityBridge {
         }
         var range = CFRange()
         guard AXValueGetValue(cf as! AXValue, .cfRange, &range) else { return nil }
-        return range.length
+        return range
     }
 
     private func axFrame(of element: AXUIElement) -> CGRect? {
@@ -903,17 +908,15 @@ final class AccessibilityBridge {
     // MARK: - 2. Paste Directly Into Original Cursor Without Losing Focus
 
     func pasteIntoActiveCursor(
-        text: String,
-        imageData: Data? = nil,
+        payload: StashStore.InsertPayload,
         stashStoleFocus: Bool,
         completion: @escaping @MainActor (PasteOutcome) -> Void
     ) {
-        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard hasText || imageData != nil else {
+        guard !payload.images.isEmpty || !payload.text.isEmpty else {
             completion(.incomplete)
             return
         }
-
+        let originalChange = NSPasteboard.general.changeCount
         let targetSnapshot = stashStoleFocus ? lastExternalTarget : nil
         let targetApp = stashStoleFocus ? targetSnapshot?.app : NSWorkspace.shared.frontmostApplication
         let ownPID = ProcessInfo.processInfo.processIdentifier
@@ -928,51 +931,88 @@ final class AccessibilityBridge {
         Task { @MainActor in
             let outcome: PasteOutcome = await self.runSerializedClipboard {
                 let pb = NSPasteboard.general
+                guard pb.changeCount == originalChange else { return .incomplete }
                 guard let targetApp, let targetInput, !targetApp.isTerminated else {
-                    self.writeCombinedFallbackToPasteboard(pb, text: text, imageData: imageData)
-                    return .copiedWithoutInput
+                    return payload.write(to: pb) ? .copiedWithoutInput : .incomplete
                 }
                 if stashStoleFocus {
                     await self.restoreTargetFocus(targetApp, snapshot: targetSnapshot)
                 }
 
-                guard self.isFocusedPasteTarget(targetInput, in: targetApp) else {
-                    self.writeCombinedFallbackToPasteboard(pb, text: text, imageData: imageData)
-                    return .copiedWithoutInput
-                }
+                guard self.isFocusedPasteTarget(targetInput, in: targetApp),
+                      pb.changeCount == originalChange else { return .incomplete }
 
-                let savedItems = self.snapshotPasteboard(pb)
-                var expectedChangeCount: Int
-                if let pngData = imageData {
-                    expectedChangeCount = self.writeImageToPasteboard(pb, pngData: pngData)
-                    self.postKeyCombo(keyCode: 9, flags: .maskCommand) // Cmd+V (image)
-
-                    if hasText {
-                        try? await Task.sleep(for: .milliseconds(260))
-                        guard self.isFocusedPasteTarget(targetInput, in: targetApp) else {
-                            self.restorePasteboardIfOwned(pb, items: savedItems, expectedChangeCount: expectedChangeCount)
-                            return .incomplete
-                        }
-                        // If another writer hijacked clipboard before caption could be pasted, treat as incomplete
-                        // and keep the note intact rather than deleting it!
-                        guard pb.changeCount == expectedChangeCount else {
-                            return .incomplete
-                        }
-                        expectedChangeCount = self.writeTextToPasteboard(pb, text: text)
-                        self.postKeyCombo(keyCode: 9, flags: .maskCommand) // Cmd+V (caption)
-                    }
-                } else {
-                    expectedChangeCount = self.writeTextToPasteboard(pb, text: text)
-                    self.postKeyCombo(keyCode: 9, flags: .maskCommand) // Cmd+V (text)
-                }
-
-                try? await Task.sleep(for: .milliseconds(300))
-                self.restorePasteboardIfOwned(pb, items: savedItems, expectedChangeCount: expectedChangeCount)
-                return .inserted(appName: targetApp.localizedName ?? "Active Input")
+                let canVerify = !payload.images.isEmpty && !payload.usesSeparateAttachments(in: targetApp.bundleIdentifier)
+                let start = canVerify ? self.selectedRange(on: targetInput) : nil
+                guard pb.changeCount == originalChange else { return .incomplete }
+                return await Self.deliver(payload, to: pb, bundleID: targetApp.bundleIdentifier,
+                    appName: targetApp.localizedName ?? "Active Input",
+                    focused: { self.isFocusedPasteTarget(targetInput, in: targetApp) },
+                    paste: {
+                        guard self.postKeyCombo(keyCode: 9, flags: .maskCommand) else { return false }
+                        try? await Task.sleep(for: .milliseconds(300))
+                        return true
+                    },
+                    receipt: { self.insertedSpan(in: targetInput, from: start) })
             }
-
             completion(outcome)
         }
+    }
+
+    private func insertedSpan(in input: AXUIElement, from start: CFRange?) -> NSAttributedString? {
+        guard let start, start.location >= 0, let end = selectedRange(on: input),
+              end.length == 0, end.location > start.location else { return nil }
+        var range = CFRange(location: start.location, length: end.location - start.location)
+        var result: CFTypeRef?
+        guard let value = AXValueCreate(.cfRange, &range),
+              AXUIElementCopyParameterizedAttributeValue(input,
+                  kAXAttributedStringForRangeParameterizedAttribute as CFString, value, &result) == .success
+        else { return nil }
+        return result as? NSAttributedString
+    }
+
+    /// Keep the entire sequence in one serialized operation. The receiver may
+    /// change focus or the user may copy something else between any two steps.
+    static func deliver(_ payload: StashStore.InsertPayload, to board: NSPasteboard, bundleID: String?,
+                        appName: String, focused: () -> Bool, paste: () async -> Bool,
+                        receipt: () -> NSAttributedString?) async -> PasteOutcome {
+        var owned = board.changeCount
+        let saved = snapshotPasteboard(board)
+        guard board.changeCount == owned else { return .incomplete }
+        var wrote = false
+        defer {
+            if wrote { restorePasteboardIfOwned(board, items: saved, expectedChangeCount: owned) }
+        }
+        for step in payload.steps(for: bundleID) {
+            guard !Task.isCancelled, focused(), board.changeCount == owned else { return .incomplete }
+            let success: Bool
+            switch step {
+            case .document:
+                success = payload.write(to: board)
+            case .text(let text):
+                board.clearContents()
+                success = board.setString(text, forType: .string)
+            case .image(let data):
+                board.clearContents()
+                success = board.setData(data, forType: .png)
+                if payload.notes.count == 1, let tiff = NSImage(data: data)?.tiffRepresentation {
+                    board.setData(tiff, forType: .tiff)
+                }
+            }
+            owned = board.changeCount
+            wrote = true
+            guard success, focused(), board.changeCount == owned else { return .incomplete }
+            guard await paste(), !Task.isCancelled, focused(),
+                  board.changeCount == owned else { return .incomplete }
+        }
+        if !payload.images.isEmpty {
+            // T3 stores attachments separately. The text field cannot confirm
+            // that every upload arrived, even if its numbered text matches.
+            guard !payload.usesSeparateAttachments(in: bundleID),
+                  let inserted = receipt(), payload.matchesInsertion(inserted) else { return .unconfirmed }
+            guard focused(), board.changeCount == owned else { return .incomplete }
+        }
+        return .inserted(appName: appName)
     }
 
     private func editablePasteTarget(from focused: AXUIElement) -> AXUIElement? {
@@ -1028,38 +1068,6 @@ final class AccessibilityBridge {
         return resultBox
     }
 
-    @discardableResult
-    private func writeImageToPasteboard(_ pb: NSPasteboard, pngData: Data) -> Int {
-        pb.clearContents()
-        pb.setData(pngData, forType: .png)
-        if let nsImg = NSImage(data: pngData), let tiff = nsImg.tiffRepresentation {
-            pb.setData(tiff, forType: .tiff)
-        }
-        return pb.changeCount
-    }
-
-    @discardableResult
-    private func writeTextToPasteboard(_ pb: NSPasteboard, text: String) -> Int {
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        return pb.changeCount
-    }
-
-    private func writeCombinedFallbackToPasteboard(_ pb: NSPasteboard, text: String, imageData: Data?) {
-        pb.clearContents()
-        let item = NSPasteboardItem()
-        if let pngData = imageData {
-            item.setData(pngData, forType: .png)
-            if let nsImg = NSImage(data: pngData), let tiff = nsImg.tiffRepresentation {
-                item.setData(tiff, forType: .tiff)
-            }
-        }
-        if !text.isEmpty {
-            item.setString(text, forType: .string)
-        }
-        pb.writeObjects([item])
-    }
-
     // MARK: - Synthetic Key & Pasteboard Helpers
 
     private func waitForModifiersReleased(timeoutMs: Int = 380) async {
@@ -1080,7 +1088,7 @@ final class AccessibilityBridge {
     private func copySelectionViaSyntheticCmdC() async -> String? {
         let pb = NSPasteboard.general
         let previousChangeCount = pb.changeCount
-        let savedItems = snapshotPasteboard(pb)
+        let savedItems = Self.snapshotPasteboard(pb)
 
         postKeyCombo(keyCode: 8, flags: .maskCommand) // Cmd+C (never Cmd+A)
         try? await Task.sleep(for: .milliseconds(90))
@@ -1089,27 +1097,29 @@ final class AccessibilityBridge {
         if postCopyChangeCount != previousChangeCount,
            let captured = pb.string(forType: .string),
            !captured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            restorePasteboardIfOwned(pb, items: savedItems, expectedChangeCount: postCopyChangeCount)
+            Self.restorePasteboardIfOwned(pb, items: savedItems, expectedChangeCount: postCopyChangeCount)
             return captured
         } else {
-            restorePasteboardIfOwned(pb, items: savedItems, expectedChangeCount: postCopyChangeCount)
+            Self.restorePasteboardIfOwned(pb, items: savedItems, expectedChangeCount: postCopyChangeCount)
             return nil
         }
     }
 
-    private func postKeyCombo(keyCode: CGKeyCode, flags: CGEventFlags) {
+    @discardableResult
+    private func postKeyCombo(keyCode: CGKeyCode, flags: CGEventFlags) -> Bool {
         let source = CGEventSource(stateID: .hidSystemState)
         guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
               let keyUp = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
-            return
+            return false
         }
         keyDown.flags = flags
         keyUp.flags = flags
         keyDown.post(tap: .cghidEventTap)
         keyUp.post(tap: .cghidEventTap)
+        return true
     }
 
-    private func snapshotPasteboard(_ pb: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
+    private static func snapshotPasteboard(_ pb: NSPasteboard) -> [[NSPasteboard.PasteboardType: Data]] {
         guard let items = pb.pasteboardItems else { return [] }
         return items.map { item in
             var dict: [NSPasteboard.PasteboardType: Data] = [:]
@@ -1124,7 +1134,7 @@ final class AccessibilityBridge {
 
     /// Restores the original clipboard ONLY if nobody else modified the clipboard since Stash wrote to it.
     /// Explicitly restores an empty clipboard when the original clipboard was empty.
-    private func restorePasteboardIfOwned(
+    private static func restorePasteboardIfOwned(
         _ pb: NSPasteboard,
         items: [[NSPasteboard.PasteboardType: Data]],
         expectedChangeCount: Int

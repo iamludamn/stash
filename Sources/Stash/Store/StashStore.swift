@@ -757,7 +757,7 @@ final class StashStore {
             if Self.canNumber(notes) {
                 items.append(StashActionItem(id: "note.copyList", title: "Copy as Numbered List", systemImage: "list.number"))
             }
-            if let targetAppName, imageCount <= 1, hasText || imageCount == 1 {
+            if let targetAppName, hasText || imageCount > 0 {
                 items.append(StashActionItem(id: "note.popInsert", title: "Insert into \(targetAppName)", systemImage: "arrow.up.left.square"))
                 items.append(StashActionItem(id: "note.insertKeepOpen", title: "Insert & Keep Open", systemImage: "arrow.up.left.square"))
             }
@@ -893,12 +893,8 @@ final class StashStore {
 
     private static func canNumber(_ notes: [StashNote]) -> Bool {
         notes.count > 1 && notes.allSatisfy {
-            $0.imagePath == nil && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            $0.imagePath != nil || !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-    }
-
-    private static func numberedText(_ notes: [StashNote]) -> String {
-        notes.enumerated().map { "\($0.offset + 1). \($0.element.content)" }.joined(separator: "\n")
     }
 
     enum ReturnTarget {
@@ -910,16 +906,7 @@ final class StashStore {
         let notes = actionNotes
         if notes.count == 1, let note = notes.first { return .single(note.id) }
         if Self.canNumber(notes) { return .numbered(notes) }
-        // A mixed selection keeps the original one-card insert behavior.
-        guard let focus = keyboardFocusedNoteID, notes.contains(where: { $0.id == focus }) else { return nil }
-        return .single(focus)
-    }
-
-    struct InsertPayload {
-        let text: String
-        let imageData: Data?
-        let notes: [StashNote]
-        var ids: Set<UUID> { Set(notes.map(\.id)) }
+        return nil
     }
 
     /// The external app may take time to accept the paste. Never consume an
@@ -928,7 +915,7 @@ final class StashStore {
         let sent = Set(payload.notes)
         return Set(document.notes.compactMap { note in
             guard sent.contains(note), note.id != editingNoteID else { return nil }
-            if note.imagePath != nil, imageData(for: note) != payload.imageData { return nil }
+            if note.imagePath != nil, imageData(for: note) != payload.images[note.id] { return nil }
             return note.id
         })
     }
@@ -936,77 +923,41 @@ final class StashStore {
     func payloadForReturn() -> InsertPayload? {
         switch returnTarget {
         case .numbered(let notes):
-            return InsertPayload(text: Self.numberedText(notes), imageData: nil, notes: notes)
+            return prepareTransfer(notes, numbered: true)
         case .single(let id):
             return payloadForInsert(noteID: id)
         case nil:
-            flashStatus("Focus a selected card to paste")
+            flashStatus("Select cards to paste")
             return nil
         }
     }
 
     func payloadForInsert(noteID: UUID? = nil) -> InsertPayload? {
         let notes = noteID.map { id in visibleNotes.filter { $0.id == id } } ?? actionNotes
-        guard !notes.isEmpty else { return nil }
-        let imageNotes = notes.filter { $0.imagePath != nil }
-        if imageNotes.count > 1 {
-            flashStatus("Insert one screenshot at a time")
-            return nil
+        return prepareTransfer(notes, numbered: false)
+    }
+
+    private func prepareTransfer(_ notes: [StashNote], numbered: Bool) -> InsertPayload? {
+        guard !notes.isEmpty, !numbered || Self.canNumber(notes) else { return nil }
+        var images: [UUID: Data] = [:]
+        for note in notes where note.imagePath != nil {
+            guard let data = imageData(for: note), NSBitmapImageRep(data: data) != nil else {
+                flashStatus("Screenshot unavailable — cards kept")
+                return nil
+            }
+            images[note.id] = data
         }
-        let text = notes
-            .map(\.content)
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .joined(separator: "\n\n")
-        let imgData = imageNotes.first.flatMap { imageData(for: $0) }
-        guard imageNotes.isEmpty || imgData != nil else {
-            flashStatus("Screenshot unavailable — cards kept")
-            return nil
-        }
-        return InsertPayload(text: text, imageData: imgData, notes: notes)
+        return InsertPayload(notes: notes, images: images, numbered: numbered)
     }
 
     func copyNotes(asList: Bool, to pasteboard: NSPasteboard = .general) {
-        let notes = actionNotes
-        guard !asList || Self.canNumber(notes) else { return }
-        let output = asList ? Self.numberedText(notes) : notes.map(\.content)
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .joined(separator: "\n\n")
-        let item = NSPasteboardItem()
-        if !output.isEmpty { item.setString(output, forType: .string) }
-
-        let imageNotes = notes.filter { $0.imagePath != nil }
-        if !asList && !imageNotes.isEmpty {
-            let richText = NSMutableAttributedString(string: "")
-            var images: [Data] = []
-            for note in notes {
-                let hasText = !note.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                guard hasText || note.imagePath != nil else { continue }
-                if richText.length > 0 { richText.append(NSAttributedString(string: "\n\n")) }
-                if hasText { richText.append(NSAttributedString(string: note.content)) }
-                if note.imagePath != nil {
-                    guard let image = imageData(for: note) else {
-                        flashStatus("Screenshot unavailable — cards kept")
-                        return
-                    }
-                    images.append(image)
-                    if hasText { richText.append(NSAttributedString(string: "\n")) }
-                    let file = FileWrapper(regularFileWithContents: image)
-                    file.preferredFilename = "Screenshot-\(images.count).png"
-                    richText.append(NSAttributedString(attachment: NSTextAttachment(fileWrapper: file)))
-                }
-            }
-            guard let rtfd = richText.rtfd(from: NSRange(location: 0, length: richText.length)) else {
-                flashStatus("Couldn't copy cards")
-                return
-            }
-            item.setData(rtfd, forType: .rtfd)
-            if images.count == 1 { item.setData(images[0], forType: .png) }
+        guard let payload = prepareTransfer(actionNotes, numbered: asList) else { return }
+        guard payload.write(to: pasteboard) else {
+            flashStatus("Couldn't copy cards")
+            return
         }
-        guard !item.types.isEmpty else { return }
-        pasteboard.clearContents()
-        let copied = pasteboard.writeObjects([item])
-        if copied { copyFeedbackID += 1 }
-        flashStatus(copied ? "Copied" : "Couldn't copy cards")
+        copyFeedbackID += 1
+        flashStatus(payload.images.count > 1 ? "Copied · Press Return here for all images in T3" : "Copied")
     }
 
     func toggleDone(ids: Set<UUID>) {

@@ -29,7 +29,7 @@ struct SelectionTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = StashStore(storageDirectory: directory)
-        let photo = try #require(store.appendScreenshot(pngData: Data([1]), caption: "Photo"))
+        let photo = try #require(store.appendScreenshot(pngData: try testPNG(width: 2), caption: "Photo"))
         store.selectNote(photo.id)
         let sent = try #require(store.payloadForReturn())
         #expect(store.unchangedIDs(afterSending: sent) == [photo.id])
@@ -76,7 +76,7 @@ struct SelectionTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = StashStore(storageDirectory: directory)
-        let image = try #require(store.appendScreenshot(pngData: Data([1]), caption: "Photo"))
+        let image = try #require(store.appendScreenshot(pngData: try testPNG(width: 2), caption: "Photo"))
         let text = try #require(store.appendNote(content: "Text", sourceApp: nil))
         let skipped = try #require(store.appendNote(content: "Skipped", sourceApp: nil))
         let original = store.document
@@ -85,16 +85,16 @@ struct SelectionTests {
         store.toggleFocusedNoteSelection()
         #expect(store.selectedNoteIDs == [image.id, text.id])
         #expect(store.keyboardFocusedNoteID == skipped.id)
-        #expect(store.returnTarget == nil)
-        #expect(store.payloadForReturn() == nil)
+        #expect(store.payloadForReturn()?.ids == [image.id, text.id])
+        #expect(store.payloadForReturn()?.text == "1. Photo [Image 1]\n2. Text")
         #expect(store.document == original)
         store.toggleFocusedNoteSelection()
-        #expect(store.payloadForReturn()?.ids == [skipped.id])
+        #expect(store.payloadForReturn()?.ids == [image.id, text.id, skipped.id])
         store.selectNote(image.id)
         store.selectNote(skipped.id, additive: true)
         store.toggleFocusedNoteSelection()
         #expect(store.payloadForReturn()?.ids == [image.id])
-        #expect(store.payloadForReturn()?.imageData == Data([1]))
+        #expect(store.payloadForReturn()?.imageData == store.imageData(for: image))
     }
 
     @Test func singleAndMultipleSelectionsShareActions() throws {
@@ -138,7 +138,7 @@ struct SelectionTests {
         let store = StashStore(storageDirectory: directory)
         let first = try #require(store.appendNote(content: "First", sourceApp: nil))
         let second = try #require(store.appendNote(content: "Second", sourceApp: nil))
-        let image = Data([1, 2, 3])
+        let image = try testPNG(width: 3)
         let clicked = try #require(store.appendScreenshot(pngData: image, caption: "Caption"))
         store.selectNote(first.id, additive: true)
         store.selectNote(second.id, additive: true)
@@ -251,23 +251,24 @@ struct SelectionTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = StashStore(storageDirectory: directory)
-        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1sAAAAASUVORK5CYII="))
+        let png = try testPNG(width: 2)
+        let other = try testPNG(width: 4)
         let first = try #require(store.appendScreenshot(pngData: png, caption: "Caption"))
         let second = try #require(store.appendNote(content: "Text", sourceApp: nil))
-        let third = try #require(store.appendScreenshot(pngData: png, caption: ""))
+        let third = try #require(store.appendScreenshot(pngData: other, caption: ""))
         store.selectNote(first.id)
         store.selectNote(third.id, range: true)
         #expect(store.selectedNoteIDs.contains(second.id))
-        #expect(store.payloadForReturn()?.ids == [third.id])
-        #expect(store.payloadForReturn()?.imageData == png)
-        #expect(!store.currentActionPaletteItems(targetAppName: nil).contains { $0.id == "note.copyList" })
+        #expect(store.payloadForReturn()?.ids == [first.id, second.id, third.id])
+        #expect(store.payloadForReturn()?.images == [first.id: png, third.id: other])
+        #expect(store.currentActionPaletteItems(targetAppName: nil).contains { $0.id == "note.copyList" })
 
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
         store.copyNotes(asList: false, to: pasteboard)
         let items = try #require(pasteboard.pasteboardItems)
-        #expect(items.count == 1)
-        #expect(items.first?.string(forType: .string) == "Caption\n\nText")
+        #expect(items.count == 2)
+        #expect(items.first?.string(forType: .string) == "Caption [Image 1]\n\nText\n\n[Image 2]")
         let rtfd = try #require(items.first?.data(forType: .rtfd))
         let richText = try NSAttributedString(data: rtfd, options: [.documentType: NSAttributedString.DocumentType.rtfd], documentAttributes: nil)
         #expect(richText.string == "Caption\n\u{FFFC}\n\nText\n\n\u{FFFC}")
@@ -277,12 +278,12 @@ struct SelectionTests {
                 images.append(image)
             }
         }
-        #expect(images == [png, png])
+        #expect(images == [png, other])
         #expect(store.document.notes == [first, second, third])
         #expect(store.selectedNoteIDs == [first.id, second.id, third.id])
     }
 
-    @Test func menuOffersUnifiedCopyAndKeepsUnsupportedInsertOut() throws {
+    @Test func missingImagesRejectTheWholeBatchBeforeWriting() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = StashStore(storageDirectory: directory)
@@ -293,11 +294,16 @@ struct SelectionTests {
         store.selectNote(next.id, additive: true)
         let actions = store.currentActionPaletteItems(targetAppName: "Test").map(\.id)
         #expect(!actions.contains("note.copyImage"))
-        #expect(!actions.contains("note.copyList"))
+        #expect(actions.contains("note.copyList"))
         #expect(actions.contains("note.copy"))
-        #expect(!actions.contains("note.popInsert"))
+        #expect(actions.contains("note.popInsert"))
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
+        board.setString("Original", forType: .string)
+        #expect(store.payloadForReturn() == nil)
+        #expect(store.payloadForInsert() == nil)
+        store.copyNotes(asList: true, to: board)
+        #expect(board.string(forType: .string) == "Original")
         store.copyNotes(asList: false, to: board)
         #expect(store.copyFeedbackID == 0)
         #expect(store.document.notes.count == 2)

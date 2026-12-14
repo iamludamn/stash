@@ -396,13 +396,13 @@ struct ContentView: View {
             quantity = separateSelection ? " 1" : ""
             subject = "the focused card"
         }
-        let detail = store.pasteTargetName.map { "Paste \(subject) to \($0) and remove from \(PanelPage.stash.title)" }
+        let detail = store.pasteTargetName.map { "Paste \(subject) to \($0) and remove confirmed cards from \(PanelPage.stash.title)" }
             ?? "Copy \(subject) and keep in \(PanelPage.stash.title)"
 
         return HStack(spacing: 12) {
             Button(action: onReturn) {
                 if target == nil {
-                    Text("Select focused card")
+                    Text("Select cards")
                 } else if let target = store.pasteTargetName {
                     ViewThatFits(in: .horizontal) {
                         Text("↩  Paste\(quantity) to \(target)").fixedSize()
@@ -413,8 +413,8 @@ struct ContentView: View {
                 }
             }
             .disabled(target == nil)
-            .accessibilityLabel(target == nil ? "Focus a selected card to paste" : detail)
-            .help(target == nil ? "Focus a selected card to paste" : detail)
+            .accessibilityLabel(target == nil ? "Select cards to paste" : detail)
+            .help(target == nil ? "Select cards to paste" : detail)
             .frame(maxWidth: .infinity, alignment: .leading)
             if separateSelection {
                 Button("⌘C  Copy \(count)") { store.copyNotes(asList: false) }
