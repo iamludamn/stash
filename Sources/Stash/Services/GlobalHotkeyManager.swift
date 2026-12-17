@@ -8,12 +8,14 @@ enum HotkeyAction: UInt32, CaseIterable, Identifiable {
     case smartCapture = 1
     case togglePanel
     case actions, preview, edit, delete, later, keep
+    case toggleRecording
 
     var id: UInt32 { rawValue }
     var defaultsKey: String { "stash.hotkey.\(self)" }
 
     var title: String {
         switch self {
+        case .toggleRecording: "Start / Stop Recording"
         case .smartCapture: "Smart Capture"
         case .togglePanel: "Show / Hide Eaty"
         case .actions: "Actions"
@@ -25,11 +27,11 @@ enum HotkeyAction: UInt32, CaseIterable, Identifiable {
         }
     }
 
-    var isGlobal: Bool { self == .smartCapture || self == .togglePanel }
+    var isGlobal: Bool { self == .smartCapture || self == .togglePanel || self == .toggleRecording }
 
     var defaultKey: KeyCombination? {
         switch self {
-        case .smartCapture, .togglePanel: nil
+        case .smartCapture, .togglePanel, .toggleRecording: nil
         case .actions: KeyCombination(kVK_ANSI_K, cmdKey, "⌘K")
         case .preview: KeyCombination(kVK_Space, 0, "Space")
         case .edit: KeyCombination(kVK_ANSI_E, cmdKey, "⌘E")
@@ -42,6 +44,7 @@ enum HotkeyAction: UInt32, CaseIterable, Identifiable {
     var defaultLabel: String {
         switch self {
         case .smartCapture: "Left Shift + Right Shift"
+        case .toggleRecording: "Hold both Shifts · 0.8s"
         case .togglePanel: "Right Shift × 2"
         default: defaultKey?.label ?? ""
         }
@@ -149,6 +152,9 @@ final class GlobalHotkeyManager {
     private var leftShiftDown: Bool = false
     private var rightShiftDown: Bool = false
     private var bothShiftsLatched: Bool = false
+
+    private var shiftHold: Task<Void, Never>?
+    var onToggleRecording: (() -> Void)?
 
     private var rightPressStartTime: TimeInterval = 0
     private var currentRightPressInterrupted: Bool = false
@@ -342,6 +348,7 @@ final class GlobalHotkeyManager {
     private func fire(_ action: HotkeyAction) {
         guard recordingAction == nil else { return }
         switch action {
+        case .toggleRecording: onToggleRecording?()
         case .smartCapture: onSmartCapture?()
         case .togglePanel: onTogglePanel?()
         default: break
@@ -415,13 +422,15 @@ final class GlobalHotkeyManager {
         localInterruptMonitor = nil
     }
 
-    private func markInterrupted() {
+    func markInterrupted() {
+        shiftHold?.cancel()
+        shiftHold = nil
         interruptedSinceLastTap = true
         currentRightPressInterrupted = true
         lastCleanRightTapTime = 0
     }
 
-    private func handleFlagsChanged(
+    func handleFlagsChanged(
         keyCode: UInt16,
         rawFlags: UInt,
         mods: NSEvent.ModifierFlags,
@@ -433,7 +442,6 @@ final class GlobalHotkeyManager {
             markInterrupted()
             leftShiftDown = false
             rightShiftDown = false
-            bothShiftsLatched = false
             return
         }
 
@@ -455,19 +463,34 @@ final class GlobalHotkeyManager {
             if keyCode == 60 { rightShiftDown = !prevRightDown }
         }
 
-        // 1. Left Shift + Right Shift simultaneously -> Smart Capture (consumes the entire gesture)
+        // Consume the chord until both keys are up, even after an interruption.
         if leftShiftDown && rightShiftDown {
             if !bothShiftsLatched {
                 bothShiftsLatched = true
-                lastCleanRightTapTime = 0
-                currentRightPressInterrupted = true
-                interruptedSinceLastTap = true
-                if shortcut(for: .smartCapture) == nil { fire(.smartCapture) }
+                markInterrupted()
+                guard recordingAction == nil else { return }
+                if shortcut(for: .toggleRecording) != nil {
+                    if shortcut(for: .smartCapture) == nil { fire(.smartCapture) }
+                    return
+                }
+                let deadline = ContinuousClock.now + .milliseconds(800)
+                shiftHold = Task { [weak self] in
+                    do { try await Task.sleep(until: deadline, clock: .continuous) }
+                    catch { return }
+                    guard !Task.isCancelled, let self else { return }
+                    self.shiftHold = nil
+                    self.fire(.toggleRecording)
+                }
             }
             return
         }
 
         if bothShiftsLatched {
+            if let shiftHold {
+                shiftHold.cancel()
+                self.shiftHold = nil
+                if shortcut(for: .smartCapture) == nil { fire(.smartCapture) }
+            }
             if !leftShiftDown && !rightShiftDown {
                 bothShiftsLatched = false
             }

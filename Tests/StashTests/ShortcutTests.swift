@@ -86,3 +86,46 @@ struct ShortcutTests {
         }
     }
 }
+
+extension ShortcutTests {
+    private func shifts(_ manager: GlobalHotkeyManager, _ bits: UInt, key: UInt16 = 60) {
+        manager.handleFlagsChanged(keyCode: key, rawFlags: bits, mods: bits == 0 ? [] : .shift)
+    }
+
+    @Test func shortChordAndInterruptedChord() {
+        withShortcuts { manager, _ in
+            var actions: [HotkeyAction] = []
+            manager.onSmartCapture = { actions.append(.smartCapture) }
+            manager.onToggleRecording = { actions.append(.toggleRecording) }
+            manager.onTogglePanel = { actions.append(.togglePanel) }
+            shifts(manager, 4)
+            shifts(manager, 6, key: 56)
+            #expect(actions.isEmpty)
+            shifts(manager, 4, key: 56)
+            shifts(manager, 0)
+            shifts(manager, 6)
+            manager.markInterrupted()
+            shifts(manager, 0)
+            shifts(manager, 4)
+            shifts(manager, 0)
+            #expect(actions == [.smartCapture])
+        }
+    }
+
+    @Test func twoHoldsToggleTwiceWithoutSmartCapture() async throws {
+        let manager = GlobalHotkeyManager(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        var actions: [HotkeyAction] = []
+        manager.onSmartCapture = { actions.append(.smartCapture) }
+        manager.onToggleRecording = { actions.append(.toggleRecording) }
+        for count in 1...2 {
+            shifts(manager, 2, key: 56)
+            shifts(manager, 6)
+            try await Task.sleep(for: .seconds(1))
+            #expect(actions.count == count)
+            shifts(manager, 6)
+            shifts(manager, 2)
+            shifts(manager, 0, key: 56)
+        }
+        #expect(actions == [.toggleRecording, .toggleRecording])
+    }
+}

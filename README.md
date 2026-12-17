@@ -27,7 +27,7 @@ Open [site/index.html](site/index.html) directly in a browser. The page, demo an
 
 Press **⌘,** while Eaty has focus, or right-click the Eaty face in the panel or menu bar and choose **Settings…**. You can also open **Settings…** from the actions menu when no card is selected.
 
-- **Anywhere** changes Smart Capture and Show / Hide Eaty. A custom shortcut replaces the corresponding Shift gesture.
+- **Anywhere** changes Smart Capture, Start / Stop Recording and Show / Hide Eaty. A custom shortcut replaces the corresponding Shift gesture.
 - **In Eaty** changes Actions, Hold to preview, Edit, Delete, Open Later and Open Keep. These shortcuts work only in the panel. Hold the assigned preview shortcut and release it to close the preview.
 
 Click a shortcut and press a combination that includes **⌘**, **⌃** or **⌥**. Changes take effect immediately. Press **Esc** to cancel or use the reset arrow to restore one default. If a combination conflicts with another binding, the previous shortcut stays active.
@@ -36,7 +36,8 @@ Click a shortcut and press a combination that includes **⌘**, **⌃** or **⌥
 
 The examples below use the default shortcuts.
 
-- Press left and right **Shift** together to capture selected text or a draft from a focused editor. With no suitable text, Eaty opens a screenshot for annotation. Press **⌘↩** to save it directly to the list.
+- Tap left and right **Shift** together to capture selected text or a draft from a focused editor. With no suitable text, Eaty opens a screenshot for annotation. Press **⌘↩** to save it directly to the list.
+- Hold both **Shift** keys together for **0.8 seconds** to record the screen under the pointer without audio. Release both, then hold again to stop. The menu bar shows a stop icon while recording. Right-click it to stop, or open **Movies/Eaty** to find the saved MOV files.
 - Double-tap **Right Shift** to show or hide the panel. The composer is focused when the shortcut opens Eaty.
 - Use **↑** or **↓** to move the raised focus row without changing any checkmarks. **⌘Return** checks or unchecks that row. To pick the last and third-to-last cards from the composer, press **↑**, **⌘Return**, **↑**, **↑**, **⌘Return**.
 - With no checks, **Return**, **⌘C** and **⌘⌫** use the focused card. With one check, they use the checked card even after focus moves. Clicking a card's body uses just that card.

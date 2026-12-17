@@ -75,7 +75,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <key>NSAccessibilityUsageDescription</key>
     <string>Eaty needs Accessibility access to capture selected text, save drafts, and paste back into your active input.</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Eaty needs Screen Recording access to capture screenshots for annotation.</string>
+    <string>Eaty needs Screen Recording access to capture screenshots and record screen videos.</string>
 </dict>
 </plist>
 EOF

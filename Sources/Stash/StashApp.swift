@@ -9,6 +9,9 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     private var panelController: FloatingPanelController!
     private let hotkeyManager = GlobalHotkeyManager()
     private var shortcutSettingsWindow: ShortcutSettingsWindow?
+    private let recorder = ScreenRecorder()
+    private var quittingAfterRecording = false
+    private var normalIcon: NSImage?
     private var statusItem: NSStatusItem?
     private var annotateControllers: [AnnotateWindowController] = []
     private var isCapturingScreen: Bool = false
@@ -97,6 +100,13 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         }
 
         panelController.showWithoutStealingFocus()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard recorder.active else { return .terminateNow }
+        quittingAfterRecording = true
+        recorder.stop()
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -727,6 +737,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             button.image = NSImage.eatyTemplate()
                 ?? NSImage(systemSymbolName: "square.stack.fill", accessibilityDescription: "Eaty")
             button.image?.isTemplate = true
+            normalIcon = button.image
             button.action = #selector(statusItemClicked(_:))
             button.target = self
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -742,6 +753,9 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(withTitle: "Smart Capture (\(hotkeyManager.shortcutLabel(for: .smartCapture)))",
                          action: #selector(captureNowAction), keyEquivalent: "")
             menu.addItem(.separator())
+            let title = recorder.active ? "Stop Recording" : "Start Recording"
+            menu.addItem(withTitle: "\(title) (\(hotkeyManager.shortcutLabel(for: .toggleRecording)))",
+                         action: #selector(toggleRecording), keyEquivalent: "")
             menu.addItem(withTitle: "Capture Full Screen…", action: #selector(captureFullScreenAction), keyEquivalent: "")
             menu.addItem(withTitle: "Capture Region…", action: #selector(captureRegionAction), keyEquivalent: "")
             menu.addItem(.separator())
@@ -792,7 +806,41 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Global Shortcuts
 
+    @objc private func toggleRecording() {
+        if recorder.active {
+            recorder.stop()
+            return
+        }
+        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+            panelController.showCapturedHUD(text: "需要屏幕录制权限")
+            return
+        }
+        guard let screen = ScreenGrabber.screenUnderMouse(),
+              let index = NSScreen.screens.firstIndex(of: screen) else {
+            panelController.showCapturedHUD(text: "Display unavailable")
+            return
+        }
+        do {
+            try recorder.start(display: index + 1, directory: URL.moviesDirectory.appending(path: "Eaty"))
+            statusItem?.button?.image = NSImage(systemSymbolName: "stop.circle.fill", accessibilityDescription: "Recording")
+            statusItem?.button?.toolTip = "Recording · Right-click to stop"
+        } catch {
+            panelController.showCapturedHUD(text: "Couldn’t start recording")
+        }
+    }
+
     private func setupHotkeys() {
+        recorder.onFinish = { [weak self] url in
+            guard let self else { return }
+            self.statusItem?.button?.image = self.normalIcon
+            self.statusItem?.button?.toolTip = nil
+            if self.quittingAfterRecording {
+                NSApp.reply(toApplicationShouldTerminate: true)
+            } else {
+                self.panelController.showCapturedHUD(text: url == nil ? "Recording failed" : "Saved to Movies/Eaty")
+            }
+        }
+        hotkeyManager.onToggleRecording = { [weak self] in self?.toggleRecording() }
         hotkeyManager.onSmartCapture = { [weak self] in
             self?.performSmartCapture()
         }

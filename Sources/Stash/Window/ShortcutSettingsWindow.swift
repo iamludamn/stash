@@ -7,7 +7,7 @@ final class ShortcutSettingsWindow: NSWindow {
 
     init(hotkeys: GlobalHotkeyManager) {
         self.hotkeys = hotkeys
-        let size = NSSize(width: 460, height: 544)
+        let size = NSSize(width: 460, height: 586)
         super.init(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .fullSizeContentView],
