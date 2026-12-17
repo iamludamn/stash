@@ -1,16 +1,16 @@
 import Foundation
 
-/// A tap is measured from the first key down to the last key up.
-/// A hold requires continuous overlap. Anything in between is a cancellation.
+/// Both gestures measure only the time the two Shifts overlap.
+/// Once the recording hint appears, releasing early cancels instead of capturing.
 struct ShiftChord {
-    static let tapLimit: TimeInterval = 0.30
+    static let tapLimit: TimeInterval = 0.45
     static let holdDuration: TimeInterval = 0.80
 
     private enum Phase {
         case idle
-        case single(TimeInterval)
-        case holding(first: TimeInterval, both: TimeInterval, recording: Bool)
-        case releasing(first: TimeInterval)
+        case single
+        case holding(both: TimeInterval, recording: Bool)
+        case releasing
         case consumed
     }
     private var phase: Phase = .idle
@@ -34,28 +34,27 @@ struct ShiftChord {
         switch phase {
         case .idle, .single:
             if released { return .passThrough }
-            let first: TimeInterval
-            if case .single(let start) = phase { first = start } else { first = time }
             guard left && right else {
-                phase = .single(first)
+                phase = .single
                 return .passThrough
             }
-            phase = .holding(first: first, both: time, recording: recording)
+            phase = .holding(both: time, recording: recording)
             return .beginHold
 
-        case .holding(let first, let both, let wasRecording):
+        case .holding(let both, let wasRecording):
             if left && right { return .consume }
             phase = .consumed
             guard wasRecording == recording else { return .consume }
             // A delayed main queue may deliver the release before the timer.
             if time - both >= Self.holdDuration { return .toggleRecording }
-            guard !recording, time - first <= Self.tapLimit else { return .consume }
-            phase = .releasing(first: first)
+            guard !recording, time - both < Self.tapLimit else { return .consume }
+            // Wait for clean modifiers before reading the selection or sending Cmd+C.
+            phase = .releasing
             return released ? .capture : .consume
 
-        case .releasing(let first):
+        case .releasing:
             if left && right { phase = .consumed }
-            return released && !recording && time - first <= Self.tapLimit ? .capture : .consume
+            return released && !recording ? .capture : .consume
 
         case .consumed:
             return .consume
@@ -63,7 +62,7 @@ struct ShiftChord {
     }
 
     mutating func completeHold(recording: Bool) -> Bool {
-        guard case .holding(_, _, let wasRecording) = phase else { return false }
+        guard case .holding(_, let wasRecording) = phase else { return false }
         phase = .consumed
         return wasRecording == recording
     }

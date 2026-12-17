@@ -36,7 +36,7 @@ Click a shortcut and press a combination that includes **⌘**, **⌃** or **⌥
 
 The examples below use the default shortcuts.
 
-- Tap and release both **Shift** keys within **0.3 seconds** to capture selected text or a draft from a focused editor. With no suitable text, Eaty opens a screenshot for annotation. Press **⌘↩** to save it directly to the list.
+- Tap both **Shift** keys to capture selected text or a draft from a focused editor. Keep the keys pressed together for less than **0.45 seconds**. Only the overlap counts, and capture runs once both keys are up. With no suitable text, Eaty opens a screenshot for annotation. Press **⌘↩** to save it directly to the list.
 - Hold both **Shift** keys together for **0.8 seconds** to record the screen under the pointer without audio. A progress ring appears before recording starts. Releasing while the ring fills cancels the recording gesture. The menu bar shows the elapsed time. To stop, release both keys and hold them again for **0.8 seconds**, or click the stop icon. While recording, tapping both keys never triggers Smart Capture. Eaty saves the MOV file in **Movies/Eaty** and opens a preview.
 - Move the pointer over the recording to play, pause or scrub. Type an optional prompt and press **⌘Return** to save a card in Later. **Esc** closes the preview without adding a card and leaves the movie on disk. **复制视频** copies the movie file without closing the preview.
 - Use the play button on a video card to replay it and edit the prompt. Copying or pasting the card inserts the prompt and the movie’s local path as text. Keep the original file in place so the card can find it.
