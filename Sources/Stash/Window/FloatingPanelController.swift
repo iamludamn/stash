@@ -233,25 +233,28 @@ final class FloatingPanelController {
         }
     }
 
+    static func hudFrame(for size: NSSize, in visibleFrame: NSRect) -> NSRect {
+        // AppKit measures from the bottom. Anchor the center, even when the message changes size.
+        let width = min(size.width, visibleFrame.width)
+        let height = min(size.height, visibleFrame.height)
+        return NSRect(x: visibleFrame.midX - width / 2,
+                      y: visibleFrame.minY + max(0, visibleFrame.height * 0.30 - height / 2),
+                      width: width, height: height)
+    }
+
     @discardableResult
     private func presentHUD(_ view: some View) -> NSPanel {
         hudHideTask?.cancel()
         let hosting = NSHostingView(rootView: view)
-        let fitting = hosting.fittingSize
-
-        let mouse = NSEvent.mouseLocation
-        var origin = NSPoint(x: mouse.x - fitting.width / 2, y: mouse.y - fitting.height - 14)
-        if let bounds = ScreenGrabber.screenUnderMouse()?.visibleFrame {
-            origin.x = max(bounds.minX, min(origin.x, bounds.maxX - fitting.width))
-            origin.y = max(bounds.minY, min(origin.y, bounds.maxY - fitting.height))
-        }
+        let screen = ScreenGrabber.screenUnderMouse() ?? panel.screen
+        let frame = Self.hudFrame(for: hosting.fittingSize, in: screen?.visibleFrame ?? panel.frame)
 
         let hud: NSPanel
         if let existing = hudWindow {
             hud = existing
         } else {
             let created = NSPanel(
-                contentRect: NSRect(origin: origin, size: fitting),
+                contentRect: frame,
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
@@ -268,7 +271,7 @@ final class FloatingPanelController {
         }
 
         hud.contentView = hosting
-        hud.setFrame(NSRect(origin: origin, size: fitting), display: true)
+        hud.setFrame(frame, display: true)
         hud.alphaValue = 1
         hud.orderFrontRegardless()
 

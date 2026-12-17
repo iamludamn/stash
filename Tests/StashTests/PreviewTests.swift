@@ -4,6 +4,19 @@ import Testing
 
 @MainActor
 struct PreviewTests {
+    @Test func desktopHintsShareTheLowerCenterOfTheVisibleDisplay() {
+        for screen in [CGRect(x: 0, y: 80, width: 1440, height: 800),
+                       CGRect(x: -1920, y: -540, width: 1920, height: 1080)] {
+            for size in [CGSize(width: 155, height: 49), CGSize(width: 412, height: 55)] {
+                let frame = FloatingPanelController.hudFrame(for: size, in: screen)
+                #expect(frame.midX == screen.midX)
+                #expect(frame.midY == screen.minY + screen.height * 0.30)
+                #expect(frame.size == size)
+                #expect(screen.contains(frame))
+            }
+        }
+    }
+
     @Test func imageFitsAndCentersOnThePanelDisplay() {
         let screen = CGRect(x: -1920, y: 1169, width: 1920, height: 1080)
         for size in [CGSize(width: 2100, height: 440), CGSize(width: 320, height: 800)] {
