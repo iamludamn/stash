@@ -58,7 +58,7 @@ struct PanelKeyboardTests {
         store.appendNote(content: "Original", sourceApp: nil)
         store.addTodo(title: "Original")
         let root = ContentView(store: store, hotkeys: GlobalHotkeyManager(), onRequestTypingFocus: {},
-                               onRequestPanelFocus: {}, onInsertNote: { _ in }, onReturn: {},
+                               onRequestPanelFocus: {}, onInsertNote: { _ in }, onReviewRecording: { _ in }, onReturn: {},
                                onExecuteActionItem: { _ in })
         let controller = FloatingPanelController(rootView: root)
         defer {

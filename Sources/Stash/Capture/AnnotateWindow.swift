@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 
 // MARK: - Annotation Model (Inherited from T3Shot, T3 integration removed)
 
@@ -411,6 +412,10 @@ final class AnnotatePlaceholderTextView: NSTextView {
     }
 
     private let hint = PassThroughLabel(labelWithString: "写点说明，随截图一起存入 Eaty…")
+    var placeholder: String {
+        get { hint.stringValue }
+        set { hint.stringValue = newValue; needsLayout = true }
+    }
     override var string: String { didSet { syncHint() } }
 
     override func didChangeText() {
@@ -435,6 +440,19 @@ final class AnnotatePlaceholderTextView: NSTextView {
             x: textContainerInset.width + (textContainer?.lineFragmentPadding ?? 5),
             y: textContainerInset.height
         )
+    }
+
+    func handleEditShortcut(_ key: String?, shifted: Bool) -> Bool {
+        switch (key, shifted) {
+        case ("a", false): selectAll(nil)
+        case ("c", false): copy(nil)
+        case ("x", false): cut(nil)
+        case ("v", false): paste(nil)
+        case ("z", false) where undoManager?.canUndo == true: undoManager?.undo()
+        case ("z", true) where undoManager?.canRedo == true: undoManager?.redo()
+        default: return false
+        }
+        return true
     }
 
     private func syncHint() {
@@ -491,12 +509,19 @@ enum AnnotateUI {
     }
 }
 
-// MARK: - Standalone annotation window
+// MARK: - Screenshot and recording review
 
 @MainActor
-final class AnnotateWindowController: NSObject, NSWindowDelegate {
+final class CaptureWindowController: NSObject, NSWindowDelegate {
+    enum Media {
+        case screenshot(NSImage)
+        case recording(URL)
+    }
+
     let window: NSWindow
-    let canvas: AnnotateCanvas
+    private let canvas: AnnotateCanvas?
+    private let recordingURL: URL?
+    private var playerView: AVPlayerView?
     let note = AnnotatePlaceholderTextView()
     private let hintLabel = NSTextField(labelWithString: "")
     private let copyBtn = NSButton(title: "复制图片", target: nil, action: nil)
@@ -505,16 +530,24 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
 
     var onSaveToStash: ((Data, String) -> Bool)?
+    var onSaveRecording: ((URL, String) -> Bool)?
     var onCopyImage: ((Data) -> Void)?
     var onClose: (() -> Void)?
 
     init(
-        image: NSImage,
+        media: Media,
         initialCaption: String = "",
         screen: NSScreen? = nil
     ) {
         self.targetScreen = screen
-        self.canvas = AnnotateCanvas(image: image)
+        switch media {
+        case .screenshot(let image):
+            canvas = AnnotateCanvas(image: image)
+            recordingURL = nil
+        case .recording(let url):
+            canvas = nil
+            recordingURL = url
+        }
         self.window = NSWindow(
             contentRect: .zero,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -528,7 +561,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    func show() {
+    func show(playRecording: Bool = false) {
         window.center()
         if let vis = targetScreen?.visibleFrame {
             window.setFrameOrigin(
@@ -542,6 +575,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         window.makeFirstResponder(note)
         NSApp.activate(ignoringOtherApps: true)
         installWindowKeyMonitor()
+        if playRecording { playerView?.player?.play() }
     }
 
     private func installWindowKeyMonitor() {
@@ -557,19 +591,28 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
                 return nil
             }
 
+            // The menu-bar app has no Edit menu to route standard text shortcuts.
+            if mods == .command, self.window.firstResponder === self.note, !self.note.hasMarkedText() {
+                let shifted = e.modifierFlags.contains(.shift)
+                if self.note.handleEditShortcut(e.charactersIgnoringModifiers?.lowercased(), shifted: shifted) {
+                    return nil
+                }
+            }
+            guard let canvas = self.canvas else { return e }
+
             // Cmd+= / Cmd+- / Cmd+0 zoom controls
             if mods == .command {
                 let ch = e.charactersIgnoringModifiers ?? ""
                 if ch == "=" || ch == "+" {
-                    self.canvas.changeZoom(1.25)
+                    canvas.changeZoom(1.25)
                     return nil
                 }
                 if ch == "-" {
-                    self.canvas.changeZoom(0.8)
+                    canvas.changeZoom(0.8)
                     return nil
                 }
                 if ch == "0" {
-                    self.canvas.resetZoom()
+                    canvas.resetZoom()
                     return nil
                 }
             }
@@ -577,8 +620,8 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
             // Cmd+Z undoes last annotation mark when not typing inside the note field
             if mods == .command && e.charactersIgnoringModifiers?.lowercased() == "z" {
                 let typingInNote = self.window.firstResponder === self.note && !self.note.string.isEmpty
-                if !typingInNote && !self.canvas.marks.isEmpty {
-                    self.canvas.undo()
+                if !typingInNote && !canvas.marks.isEmpty {
+                    canvas.undo()
                     return nil
                 }
             }
@@ -661,6 +704,7 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
 
     private func buildPanel(height: CGFloat) -> NSView {
         note.isRichText = false
+        note.allowsUndo = true
         note.font = .systemFont(ofSize: 14)
         note.isAutomaticQuoteSubstitutionEnabled = false
         note.drawsBackground = false
@@ -684,7 +728,15 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         hair.boxType = .separator
         hair.translatesAutoresizingMaskIntoConstraints = false
 
-        hintLabel.stringValue = "Esc 取消 · ⌘↵ 存入 Eaty"
+        if recordingURL != nil {
+            note.placeholder = "写下提示词，和视频一起存入 Eaty…"
+            note.setAccessibilityLabel("录屏提示词")
+            copyBtn.title = "复制视频"
+            copyBtn.toolTip = "复制视频文件，保留当前提示词"
+            hintLabel.stringValue = "Esc 关闭并保留原视频 · ⌘↵ 存入 Eaty"
+        } else {
+            hintLabel.stringValue = "Esc 取消 · ⌘↵ 存入 Eaty"
+        }
         hintLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
         hintLabel.textColor = .secondaryLabelColor
         hintLabel.lineBreakMode = .byTruncatingTail
@@ -747,24 +799,49 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
         let topInset = toolbarTop + barH + 12
         let bottomInset = m + panelH + 12
 
-        canvas.insets = NSEdgeInsets(top: topInset, left: 24, bottom: bottomInset, right: 24)
-
         let root = NSView()
-        canvas.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(canvas)
-        NSLayoutConstraint.activate([
-            canvas.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            canvas.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            canvas.topAnchor.constraint(equalTo: root.topAnchor),
-            canvas.bottomAnchor.constraint(equalTo: root.bottomAnchor)
-        ])
-
-        let toolbar = buildToolbar()
-        root.addSubview(toolbar)
-        NSLayoutConstraint.activate([
-            toolbar.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            toolbar.topAnchor.constraint(equalTo: root.topAnchor, constant: toolbarTop)
-        ])
+        let scr = targetScreen ?? NSScreen.main
+        let vis = scr?.visibleFrame.size ?? NSSize(width: 1400, height: 900)
+        if let canvas {
+            canvas.insets = NSEdgeInsets(top: topInset, left: 24, bottom: bottomInset, right: 24)
+            canvas.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(canvas)
+            let toolbar = buildToolbar()
+            root.addSubview(toolbar)
+            NSLayoutConstraint.activate([
+                canvas.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                canvas.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+                canvas.topAnchor.constraint(equalTo: root.topAnchor),
+                canvas.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+                toolbar.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+                toolbar.topAnchor.constraint(equalTo: root.topAnchor, constant: toolbarTop)
+            ])
+            let px = scr?.backingScaleFactor ?? 2
+            let w = min(max(canvas.iw * 1.5 / px + 48, 900), vis.width * 0.9)
+            let fitH = min((w - 48) * canvas.ih / canvas.iw, canvas.ih * 1.5 / px)
+            let h = min(max(fitH + topInset + bottomInset, 620), vis.height * 0.9)
+            window.setContentSize(NSSize(width: w, height: h))
+            window.title = "Eaty — 截图批注"
+            window.titleVisibility = .hidden
+        } else if let recordingURL {
+            let video = AVPlayerView()
+            video.controlsStyle = .inline
+            video.showsFrameSteppingButtons = true
+            video.player = AVPlayer(url: recordingURL)
+            video.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(video)
+            playerView = video
+            NSLayoutConstraint.activate([
+                video.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: m),
+                video.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -m),
+                video.topAnchor.constraint(equalTo: root.topAnchor, constant: 40),
+                video.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -bottomInset)
+            ])
+            let w = min(820 + 2 * m, vis.width * 0.9)
+            let h = min((w - 2 * m) * 9 / 16 + 40 + bottomInset, vis.height * 0.9)
+            window.setContentSize(NSSize(width: w, height: h))
+            window.title = "Eaty — 录屏预览"
+        }
 
         let panel = AnnotateUI.paper(buildPanel(height: panelH), radius: 24)
         panel.translatesAutoresizingMaskIntoConstraints = false
@@ -781,16 +858,6 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
             fillW
         ])
 
-        let scr = targetScreen ?? NSScreen.main
-        let vis = scr?.visibleFrame.size ?? NSSize(width: 1400, height: 900)
-        let px = scr?.backingScaleFactor ?? 2
-        let w = min(max(canvas.iw * 1.5 / px + 48, 900), vis.width * 0.9)
-        let fitH = min((w - 48) * canvas.ih / canvas.iw, canvas.ih * 1.5 / px)
-        let h = min(max(fitH + topInset + bottomInset, 620), vis.height * 0.9)
-
-        window.setContentSize(NSSize(width: w, height: h))
-        window.title = "Eaty — 截图批注"
-        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.contentMinSize = NSSize(width: 720, height: 500)
         window.contentView = root
@@ -799,6 +866,8 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        playerView?.player?.pause()
+        playerView?.player = nil
         if let m = keyMonitor {
             NSEvent.removeMonitor(m)
             keyMonitor = nil
@@ -808,24 +877,39 @@ final class AnnotateWindowController: NSObject, NSWindowDelegate {
 
     // MARK: - Actions
 
-    @objc func zoomIn() { canvas.changeZoom(1.25) }
-    @objc func zoomOut() { canvas.changeZoom(0.8) }
-    @objc func toolChanged(_ s: NSSegmentedControl) { canvas.tool = s.selectedSegment }
-    @objc func undo() { canvas.undo() }
-    @objc func clearAll() { canvas.clear() }
+    @objc func zoomIn() { canvas?.changeZoom(1.25) }
+    @objc func zoomOut() { canvas?.changeZoom(0.8) }
+    @objc func toolChanged(_ s: NSSegmentedControl) { canvas?.tool = s.selectedSegment }
+    @objc func undo() { canvas?.undo() }
+    @objc func clearAll() { canvas?.clear() }
 
     @objc func copyOnly() {
-        guard let png = canvas.exportPNG() else { return }
+        if let recordingURL {
+            guard FileManager.default.isReadableFile(atPath: recordingURL.path) else {
+                hintLabel.stringValue = "找不到视频文件"
+                return
+            }
+            let board = NSPasteboard.general
+            board.clearContents()
+            hintLabel.stringValue = board.writeObjects([recordingURL as NSURL]) ? "已复制视频文件" : "复制失败"
+            return
+        }
+        guard let png = canvas?.exportPNG() else { return }
         onCopyImage?(png)
         window.close()
     }
 
     @objc func saveToStash() {
-        guard let png = canvas.exportPNG() else { return }
+        guard !note.hasMarkedText() else { return }
         let caption = note.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        let saved = onSaveToStash?(png, caption) ?? true
-        if saved {
-            window.close()
+        if let recordingURL {
+            guard onSaveRecording?(recordingURL, caption) == true else {
+                hintLabel.stringValue = "存入失败，请检查视频文件后重试"
+                return
+            }
+        } else {
+            guard let png = canvas?.exportPNG(), onSaveToStash?(png, caption) == true else { return }
         }
+        window.close()
     }
 }

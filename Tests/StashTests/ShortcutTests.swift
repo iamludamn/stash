@@ -120,7 +120,12 @@ extension ShortcutTests {
         for count in 1...2 {
             shifts(manager, 2, key: 56)
             shifts(manager, 6)
-            try await Task.sleep(for: .seconds(1))
+            // Other window tests share the main actor and may stall it during player startup.
+            // Wait for the timer callback itself. ShiftChordTests cover the exact deadline.
+            let timeout = ContinuousClock.now + .seconds(4)
+            while actions.count < count && ContinuousClock.now < timeout {
+                try await Task.sleep(for: .milliseconds(20))
+            }
             #expect(actions.count == count)
             shifts(manager, 6)
             shifts(manager, 2)

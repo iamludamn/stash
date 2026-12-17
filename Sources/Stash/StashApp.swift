@@ -14,7 +14,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     private var recordingClock: Task<Void, Never>?
     private var normalIcon: NSImage?
     private var statusItem: NSStatusItem?
-    private var annotateControllers: [AnnotateWindowController] = []
+    private var captureControllers: [CaptureWindowController] = []
     private var isCapturingScreen: Bool = false
     private var didPromptAccessibility: Bool = false
     private var screenObserver: NSObjectProtocol?
@@ -47,6 +47,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             onInsertNote: { [weak self] noteID in
                 self?.insertNote(noteID)
             },
+            onReviewRecording: { [weak self] note in self?.reviewRecording(note) },
             onReturn: { [weak self] in self?.insertFromReturn() },
             onExecuteActionItem: { [weak self] actionID in
                 self?.executeActionPaletteItem(actionID)
@@ -203,6 +204,10 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             store.beginInlineEdit()
         case "note.editWindow":
             if let noteID = store.editTargetID, let note = store.note(for: noteID) {
+                if note.videoURL != nil {
+                    reviewRecording(note)
+                    return
+                }
                 bridge.snapshotExternalTargetIfExternal()
                 panelController.openEditWindow(note: note) { [weak self] updated in
                     self?.store.updateNote(id: note.id, content: updated)
@@ -579,8 +584,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         restorePanelOnClose: Bool = false
     ) {
         bridge.snapshotExternalTargetIfExternal()
-        let controller = AnnotateWindowController(
-            image: image,
+        let controller = CaptureWindowController(
+            media: .screenshot(image),
             initialCaption: initialCaption,
             screen: screen
         )
@@ -609,16 +614,49 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             self?.panelController.showCapturedHUD(text: "Copied image")
         }
 
+        showCaptureWindow(controller, restorePanelOnClose: restorePanelOnClose)
+    }
+
+    private func reviewRecording(_ note: StashNote) {
+        guard let url = note.availableVideo else {
+            store.flashStatus("Recording unavailable")
+            return
+        }
+        openRecordingWindow(url: url, editing: note)
+    }
+
+    private func openRecordingWindow(url: URL, editing note: StashNote? = nil) {
+        bridge.snapshotExternalTargetIfExternal()
+        let controller = CaptureWindowController(media: .recording(url), initialCaption: note?.content ?? "",
+                                                 screen: ScreenGrabber.screenUnderMouse())
+        controller.onSaveRecording = { [weak self] url, prompt in
+            guard let self else { return false }
+            if let note {
+                guard self.store.note(for: note.id)?.availableVideo == url,
+                      self.store.updateNote(id: note.id, content: prompt) else { return false }
+            } else {
+                guard self.store.appendRecording(url: url, prompt: prompt) != nil else { return false }
+            }
+            self.panelController.showCapturedHUD(text: note == nil ? "Captured" : "Updated", event: .capture)
+            return true
+        }
+        let restore = panelController.panel.isVisible
+        if restore { panelController.hide() }
+        showCaptureWindow(controller, restorePanelOnClose: restore, playRecording: note != nil)
+    }
+
+    private func showCaptureWindow(_ controller: CaptureWindowController, restorePanelOnClose: Bool,
+                                   playRecording: Bool = false) {
         controller.onClose = { [weak self, weak controller] in
             guard let self, let controller else { return }
-            self.annotateControllers.removeAll { $0 === controller }
+            self.captureControllers.removeAll { $0 === controller }
             if restorePanelOnClose {
                 self.panelController.showWithoutStealingFocus()
             }
         }
 
-        annotateControllers.append(controller)
-        controller.show()
+        captureControllers.append(controller)
+        controller.show(playRecording: playRecording)
     }
 
     // MARK: - Unified Smart Capture
@@ -867,8 +905,10 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             self.statusItem?.button?.toolTip = nil
             if self.quittingAfterRecording {
                 NSApp.reply(toApplicationShouldTerminate: true)
+            } else if let url {
+                self.openRecordingWindow(url: url)
             } else {
-                self.panelController.showCapturedHUD(text: url == nil ? "Recording failed" : "Saved to Movies/Eaty")
+                self.panelController.showCapturedHUD(text: "Recording failed")
             }
         }
         hotkeyManager.onToggleRecording = { [weak self] in self?.toggleRecording() }

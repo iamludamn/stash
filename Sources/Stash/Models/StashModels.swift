@@ -19,6 +19,12 @@ struct StashNote: Identifiable, Codable, Equatable, Hashable {
     let id: UUID
     var content: String
     var imagePath: String?
+    var videoURL: URL?
+    var hasMedia: Bool { imagePath != nil || videoURL != nil }
+    var availableVideo: URL? {
+        guard let videoURL, videoURL.isFileURL, FileManager.default.isReadableFile(atPath: videoURL.path) else { return nil }
+        return videoURL
+    }
     var isDone: Bool
     var createdAt: Date
     var updatedAt: Date
@@ -28,6 +34,7 @@ struct StashNote: Identifiable, Codable, Equatable, Hashable {
         id: UUID = UUID(),
         content: String,
         imagePath: String? = nil,
+        videoURL: URL? = nil,
         isDone: Bool = false,
         createdAt: Date = Date(),
         updatedAt: Date = Date(),
@@ -36,6 +43,7 @@ struct StashNote: Identifiable, Codable, Equatable, Hashable {
         self.id = id
         self.content = content
         self.imagePath = imagePath
+        self.videoURL = videoURL
         self.isDone = isDone
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -141,6 +149,9 @@ enum MarkdownHelper {
                     } else {
                         noteLines.append("- \(box) \(flattened)\n  ![screenshot](shots/\(img))")
                     }
+                } else if let video = note.videoURL {
+                    let prefix = flattened.isEmpty ? "" : flattened + "\n  "
+                    noteLines.append("- \(box) \(prefix)[Recording](<\(video.absoluteString)>)")
                 } else {
                     noteLines.append("- \(box) \(flattened)")
                 }

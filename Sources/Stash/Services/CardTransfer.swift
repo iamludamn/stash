@@ -13,7 +13,10 @@ extension StashStore {
         var separator: String { numbered ? "\n" : "\n\n" }
 
         private func label(_ index: Int) -> String {
-            let content = notes[index].content
+            let note = notes[index]
+            // Keep large videos on disk. Text editors receive a usable local path with the prompt.
+            let content = [note.content, note.videoURL?.path].compactMap { $0 }.filter { !$0.isEmpty }
+                .joined(separator: "\n")
             return (numbered ? "\(index + 1). " : "") + content
         }
 

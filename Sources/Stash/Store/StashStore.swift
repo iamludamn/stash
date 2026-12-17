@@ -248,7 +248,7 @@ final class StashStore {
         return true
     }
 
-    /// Copy screenshot captions without moving the original images.
+    /// Copy captions without moving the original media.
     @discardableResult
     func moveNotesToShelf(_ ids: Set<UUID>) -> Bool {
         let notes = document.notes.filter { ids.contains($0.id) }
@@ -257,7 +257,7 @@ final class StashStore {
         guard titles.allSatisfy({ !$0.isEmpty }) else { return false }
 
         let snapshot = document
-        let movedIDs = Set(notes.filter { $0.imagePath == nil }.map(\.id))
+        let movedIDs = Set(notes.filter { !$0.hasMedia }.map(\.id))
         document.todos.append(contentsOf: zip(notes, titles).map { StashTodo(title: $1, isDone: $0.isDone) })
         document.notes.removeAll { movedIDs.contains($0.id) }
         let action = movedIDs.isEmpty ? "Copied caption to \(PanelPage.shelf.title)" : "Moved to \(PanelPage.shelf.title)"
@@ -362,8 +362,18 @@ final class StashStore {
     @discardableResult
     func appendNote(content: String, imagePath: String? = nil, sourceApp: String?) -> StashNote? {
         let note = StashNote(content: content, imagePath: imagePath, sourceApp: sourceApp)
+        return append(note, action: imagePath == nil ? "Added to Eaty" : "Captured screenshot")
+    }
+
+    func appendRecording(url: URL, prompt: String) -> StashNote? {
+        let note = StashNote(content: prompt, videoURL: url)
+        guard note.availableVideo != nil else { return nil }
+        return append(note, action: "Saved recording")
+    }
+
+    private func append(_ note: StashNote, action: String) -> StashNote? {
         document.notes.append(note)
-        guard save(action: imagePath == nil ? "Added to Eaty" : "Captured screenshot") else {
+        guard save(action: action) else {
             document.notes.removeAll { $0.id == note.id }
             return nil
         }
@@ -724,6 +734,11 @@ final class StashStore {
             flashStatus("Can’t restore — screenshot unavailable")
             return false
         }
+        guard note.videoURL == nil || note.availableVideo != nil else {
+            closeActionPalette()
+            flashStatus("Can’t restore — recording unavailable")
+            return false
+        }
         let previous = document
         note.isDone = false
         document.notes.append(note)
@@ -740,24 +755,24 @@ final class StashStore {
     func currentActionPaletteItems(targetAppName: String?) -> [StashActionItem] {
         if let removedNotes {
             return removedNotes.map { note in
-                let title = note.content.isEmpty ? note.imagePath ?? "Screenshot" : note.content
+                let title = note.content.isEmpty ? note.videoURL?.lastPathComponent ?? note.imagePath ?? "Screenshot" : note.content
                 return StashActionItem(id: note.id.uuidString, title: title,
-                                       systemImage: note.imagePath == nil ? "doc.text" : "photo")
+                                       systemImage: note.videoURL != nil ? "film" : (note.imagePath == nil ? "doc.text" : "photo"))
             }
         }
         let recent = StashActionItem(id: "panel.recent", title: "Recently Removed…", systemImage: "clock.arrow.circlepath")
         let notes = actionNotes
         if !notes.isEmpty {
             var items: [StashActionItem] = []
-            let imageCount = notes.count(where: { $0.imagePath != nil })
+            let mediaCount = notes.count(where: { $0.hasMedia })
             let hasText = notes.contains { !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            if hasText || imageCount > 0 {
+            if hasText || mediaCount > 0 {
                 items.append(StashActionItem(id: "note.copy", title: "Copy", systemImage: "doc.on.doc"))
             }
             if Self.canNumber(notes) {
                 items.append(StashActionItem(id: "note.copyList", title: "Copy as Numbered List", systemImage: "list.number"))
             }
-            if let targetAppName, hasText || imageCount > 0 {
+            if let targetAppName, hasText || mediaCount > 0 {
                 items.append(StashActionItem(id: "note.popInsert", title: "Insert into \(targetAppName)", systemImage: "arrow.up.left.square"))
                 items.append(StashActionItem(id: "note.insertKeepOpen", title: "Insert & Keep Open", systemImage: "arrow.up.left.square"))
             }
@@ -767,24 +782,26 @@ final class StashStore {
                 systemImage: "checkmark.circle"
             ))
             if notes.allSatisfy({ !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
-               imageCount == 0 || notes.count == 1 {
+               mediaCount == 0 || notes.count == 1 {
                 items.append(StashActionItem(
                     id: "note.moveToTodo",
-                    title: imageCount == 0 ? PanelPage.shelf.moveTitle : "Copy Caption to \(PanelPage.shelf.title)",
+                    title: mediaCount == 0 ? PanelPage.shelf.moveTitle : "Copy Caption to \(PanelPage.shelf.title)",
                     systemImage: "tray.full"
                 ))
             }
             if let focus = editTargetID {
                 let title = notes.count == 1 && notes.first?.id == focus ? "Edit" : "Edit Focused Card"
                 items.append(StashActionItem(id: "note.edit", title: title, systemImage: "pencil"))
-                items.append(StashActionItem(id: "note.editWindow", title: "Edit in New Window", systemImage: "macwindow"))
+                let isVideo = note(for: focus)?.videoURL != nil
+                items.append(StashActionItem(id: "note.editWindow", title: isVideo ? "Play & Edit Prompt…" : "Edit in New Window",
+                                             systemImage: isVideo ? "play.rectangle" : "macwindow"))
             }
             if notes.count == 1, let note = notes.first {
                 if note.imagePath != nil {
                     items.append(StashActionItem(id: "note.annotate", title: "Annotate…", systemImage: "pencil.tip.crop.circle"))
                 }
                 items.append(StashActionItem(id: "note.expand", title: expandedNoteIDs.contains(note.id) ? "Collapse" : "Expand", systemImage: "arrow.up.left.and.arrow.down.right"))
-            } else if imageCount <= 1 {
+            } else if mediaCount <= 1 {
                 items.append(StashActionItem(id: "note.merge", title: "Merge Notes", systemImage: "arrow.triangle.merge"))
             }
             items.append(recent)
@@ -893,7 +910,7 @@ final class StashStore {
 
     private static func canNumber(_ notes: [StashNote]) -> Bool {
         notes.count > 1 && notes.allSatisfy {
-            $0.imagePath != nil || !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            $0.hasMedia || !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
 
@@ -939,6 +956,10 @@ final class StashStore {
 
     private func prepareTransfer(_ notes: [StashNote], numbered: Bool) -> InsertPayload? {
         guard !notes.isEmpty, !numbered || Self.canNumber(notes) else { return nil }
+        guard !notes.contains(where: { $0.videoURL != nil && $0.availableVideo == nil }) else {
+            flashStatus("Recording unavailable — cards kept")
+            return nil
+        }
         var images: [UUID: Data] = [:]
         for note in notes where note.imagePath != nil {
             guard let data = imageData(for: note), NSBitmapImageRep(data: data) != nil else {
@@ -991,7 +1012,7 @@ final class StashStore {
     func updateNote(id: UUID, content: String) -> Bool {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let idx = document.notes.firstIndex(where: { $0.id == id }) else { return false }
-        if trimmed.isEmpty && document.notes[idx].imagePath == nil {
+        if trimmed.isEmpty && !document.notes[idx].hasMedia {
             return deleteNotes([id])
         }
         guard document.notes[idx].content != trimmed else { return true }
@@ -1009,9 +1030,9 @@ final class StashStore {
         let notes = selectedNotesInOrder()
         guard notes.count >= 2 else { return }
 
-        let imagePaths = notes.compactMap(\.imagePath)
-        if imagePaths.count > 1 {
-            flashStatus("Cannot merge multiple screenshots")
+        let media = notes.filter(\.hasMedia)
+        if media.count > 1 {
+            flashStatus("Cannot merge multiple attachments")
             return
         }
 
@@ -1021,12 +1042,12 @@ final class StashStore {
             .joined(separator: "\n\n")
         let keepID = notes[0].id
         let removeIDs = Set(notes.dropFirst().map(\.id))
-        let survivingImagePath = imagePaths.first
 
         let snapshot = document
         if let keepIdx = document.notes.firstIndex(where: { $0.id == keepID }) {
             document.notes[keepIdx].content = mergedContent
-            document.notes[keepIdx].imagePath = survivingImagePath
+            document.notes[keepIdx].imagePath = media.first?.imagePath
+            document.notes[keepIdx].videoURL = media.first?.videoURL
             document.notes[keepIdx].updatedAt = Date()
         }
         document.notes.removeAll { removeIDs.contains($0.id) }

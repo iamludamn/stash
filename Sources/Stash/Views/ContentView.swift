@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import SwiftUI
 
 enum QueueLayout {
@@ -17,6 +18,7 @@ struct ContentView: View {
     var onRequestTypingFocus: () -> Void
     var onRequestPanelFocus: () -> Void
     var onInsertNote: (UUID) -> Void
+    var onReviewRecording: (StashNote) -> Void
     var onReturn: () -> Void
     var onExecuteActionItem: (String) -> Void
     var borderStyle: PanelBorder.Style = .ink
@@ -160,6 +162,7 @@ struct ContentView: View {
                                         store.selectNote(note.id, additive: true, range: flags.contains(.shift))
                                     },
                                     onInsert: { onInsertNote(note.id) },
+                                    onPlay: { onReviewRecording(note) },
                                     onCommitEdit: { store.commitInlineEdit() },
                                     onCancelEdit: { store.cancelInlineEdit() }
                                 )
@@ -735,6 +738,7 @@ private struct NoteCardView: View {
     @Binding var editDraft: String
     let onSelect: (NSEvent.ModifierFlags) -> Void
     let onInsert: () -> Void
+    let onPlay: () -> Void
     let onCommitEdit: () -> Void
     let onCancelEdit: () -> Void
 
@@ -759,6 +763,20 @@ private struct NoteCardView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Pastes and removes this card, or copies and keeps it if there is no input. Hold \(previewKey) to preview.")
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if note.videoURL != nil && !isEditing {
+                Button(action: onPlay) {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 23))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 8)
+                .help("Play & Edit Prompt")
+                .accessibilityLabel("Play & Edit Prompt")
             }
         }
         .overlay(alignment: .topLeading) {
@@ -812,6 +830,14 @@ private struct NoteCardView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
+                    if let video = note.videoURL {
+                        Label(video.lastPathComponent, systemImage: "film")
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .foregroundStyle(EatyInk.secondaryInk)
+                    }
+
                     if let imageURL, let nsImage = NSImage(contentsOf: imageURL) {
                         Image(nsImage: nsImage)
                             .resizable()
@@ -830,7 +856,27 @@ private struct NoteCardView: View {
             }
         }
         .padding(.leading, 27)
+        .padding(.trailing, note.videoURL != nil && !isEditing ? 34 : 0)
         .modifier(QueueCardSurface(id: note.id))
+    }
+}
+
+private struct RecordingPreview: NSViewRepresentable {
+    let url: URL
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .none
+        view.player = AVPlayer(url: url)
+        view.player?.play()
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {}
+
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) {
+        view.player?.pause()
+        view.player = nil
     }
 }
 
@@ -864,7 +910,12 @@ private struct CardPreview: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if note.imagePath != nil {
+                    if let url = note.availableVideo {
+                        RecordingPreview(url: url)
+                            .aspectRatio(16 / 9, contentMode: .fit)
+                    } else if note.videoURL != nil {
+                        Label("Recording unavailable", systemImage: "film").foregroundStyle(EatyInk.secondaryInk)
+                    } else if note.imagePath != nil {
                         Label("Screenshot unavailable", systemImage: "photo").foregroundStyle(EatyInk.secondaryInk)
                     }
                     if !note.content.isEmpty {
