@@ -11,6 +11,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
     private var shortcutSettingsWindow: ShortcutSettingsWindow?
     private let recorder = ScreenRecorder()
     private var quittingAfterRecording = false
+    private var recordingClock: Task<Void, Never>?
     private var normalIcon: NSImage?
     private var statusItem: NSStatusItem?
     private var annotateControllers: [AnnotateWindowController] = []
@@ -767,6 +768,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
             statusItem?.menu = menu
             statusItem?.button?.performClick(nil)
             statusItem?.menu = nil
+        } else if recorder.active {
+            recorder.stop()
         } else {
             togglePanel()
         }
@@ -822,16 +825,44 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         }
         do {
             try recorder.start(display: index + 1, directory: URL.moviesDirectory.appending(path: "Eaty"))
-            statusItem?.button?.image = NSImage(systemSymbolName: "stop.circle.fill", accessibilityDescription: "Recording")
-            statusItem?.button?.toolTip = "Recording · Right-click to stop"
+            showRecordingStatus()
         } catch {
             panelController.showCapturedHUD(text: "Couldn’t start recording")
         }
     }
 
+    private func showRecordingStatus() {
+        guard let item = statusItem, let button = item.button else { return }
+        item.length = NSStatusItem.variableLength
+        let stopIcon = NSImage(systemSymbolName: "stop.circle.fill", accessibilityDescription: "Stop Recording")
+        button.image = stopIcon?.withSymbolConfiguration(.init(paletteColors: [.systemRed]))
+        button.imagePosition = .imageLeading
+        button.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        button.toolTip = "Click to stop recording"
+        let start = ContinuousClock.now
+        recordingClock = Task { @MainActor in
+            while !Task.isCancelled {
+                let seconds = start.duration(to: .now).components.seconds
+                button.title = String(format: " %02lld:%02lld", seconds / 60, seconds % 60)
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
     private func setupHotkeys() {
+        hotkeyManager.isRecording = { [weak self] in self?.recorder.active == true }
+        hotkeyManager.onRecordingHint = { [weak self] visible in
+            // Keep the stopping gesture out of the video.
+            guard let self, !self.recorder.active else { return }
+            self.panelController.showRecordingHint(visible)
+        }
         recorder.onFinish = { [weak self] url in
             guard let self else { return }
+            self.recordingClock?.cancel()
+            self.recordingClock = nil
+            self.statusItem?.button?.title = ""
+            self.statusItem?.button?.imagePosition = .imageOnly
+            self.statusItem?.length = NSStatusItem.squareLength
             self.statusItem?.button?.image = self.normalIcon
             self.statusItem?.button?.toolTip = nil
             if self.quittingAfterRecording {

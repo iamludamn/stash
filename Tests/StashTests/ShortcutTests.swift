@@ -38,7 +38,7 @@ struct ShortcutTests {
             #expect(item.shortcut(using: loaded) == "⌘E")
             #expect(!loaded.hasSavedShortcut(for: .edit))
             #expect(GlobalHotkeyManager(defaults: defaults).matches(actions, .actions))
-            #expect(loaded.shortcutLabel(for: .smartCapture) == "Left Shift + Right Shift")
+            #expect(loaded.shortcutLabel(for: .smartCapture) == "Tap both Shifts")
             #expect(loaded.shortcutLabel(for: .togglePanel) == "Right Shift × 2")
         }
     }
@@ -127,5 +127,48 @@ extension ShortcutTests {
             shifts(manager, 0, key: 56)
         }
         #expect(actions == [.toggleRecording, .toggleRecording])
+    }
+}
+
+extension ShortcutTests {
+    @Test func recordingReservesBothShiftsAndPreservesRightDoubleTap() {
+        withShortcuts { manager, _ in
+            var actions: [HotkeyAction] = []
+            manager.isRecording = { true }
+            manager.onSmartCapture = { actions.append(.smartCapture) }
+            manager.onTogglePanel = { actions.append(.togglePanel) }
+            manager.onToggleRecording = { actions.append(.toggleRecording) }
+
+            shifts(manager, 6)
+            shifts(manager, 0)
+            shifts(manager, 4)
+            shifts(manager, 6, key: 56)
+            shifts(manager, 2)
+            shifts(manager, 0, key: 56)
+            #expect(actions.isEmpty)
+            for _ in 1...2 {
+                shifts(manager, 4)
+                shifts(manager, 0)
+            }
+            #expect(actions == [.togglePanel])
+        }
+    }
+
+    @Test func interruptionDuringReleaseOrModifierCombinationCancelsTap() {
+        withShortcuts { manager, _ in
+            var captured = false
+            manager.onSmartCapture = { captured = true }
+            shifts(manager, 6)
+            shifts(manager, 2)
+            manager.markInterrupted()
+            shifts(manager, 0, key: 56)
+            manager.handleFlagsChanged(keyCode: 56, rawFlags: 2, mods: [.shift, .command])
+            shifts(manager, 6)
+            shifts(manager, 0)
+            #expect(!captured)
+            shifts(manager, 6)
+            shifts(manager, 0)
+            #expect(captured)
+        }
     }
 }

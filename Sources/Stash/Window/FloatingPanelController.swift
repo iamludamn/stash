@@ -208,17 +208,43 @@ final class FloatingPanelController {
         panel.level = enabled ? .floating : .normal
     }
 
+    func showRecordingHint(_ visible: Bool) {
+        if visible {
+            presentHUD(RecordingHint())
+        } else if hudWindow?.contentView is NSHostingView<RecordingHint> {
+            hudWindow?.orderOut(nil)
+        }
+    }
+
     func showCapturedHUD(text: String, event: CaptureHUD.Event = .message) {
+        let hud = presentHUD(CaptureHUD(text: text, event: event))
+        hudHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1050))
+            guard !Task.isCancelled else { return }
+            let content = hud.contentView
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                hud.animator().alphaValue = 0
+            } completionHandler: {
+                Task { @MainActor in
+                    if hud.contentView === content { hud.orderOut(nil) }
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    private func presentHUD(_ view: some View) -> NSPanel {
         hudHideTask?.cancel()
-        let hudView = CaptureHUD(text: text, event: event)
-        let hosting = NSHostingView(rootView: hudView)
+        let hosting = NSHostingView(rootView: view)
         let fitting = hosting.fittingSize
 
         let mouse = NSEvent.mouseLocation
-        let origin = NSPoint(
-            x: mouse.x - fitting.width / 2,
-            y: mouse.y - fitting.height - 14
-        )
+        var origin = NSPoint(x: mouse.x - fitting.width / 2, y: mouse.y - fitting.height - 14)
+        if let bounds = ScreenGrabber.screenUnderMouse()?.visibleFrame {
+            origin.x = max(bounds.minX, min(origin.x, bounds.maxX - fitting.width))
+            origin.y = max(bounds.minY, min(origin.y, bounds.maxY - fitting.height))
+        }
 
         let hud: NSPanel
         if let existing = hudWindow {
@@ -231,6 +257,7 @@ final class FloatingPanelController {
                 defer: false
             )
             created.level = .statusBar
+            created.animationBehavior = .none
             created.backgroundColor = .clear
             created.isOpaque = false
             created.hasShadow = true
@@ -245,18 +272,7 @@ final class FloatingPanelController {
         hud.alphaValue = 1
         hud.orderFrontRegardless()
 
-        hudHideTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1050))
-            guard !Task.isCancelled else { return }
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.22
-                hud.animator().alphaValue = 0
-            } completionHandler: {
-                Task { @MainActor in
-                    hud.orderOut(nil)
-                }
-            }
-        }
+        return hud
     }
 
     func openEditWindow(note: StashNote, onSave: @escaping (String) -> Void) {

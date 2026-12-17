@@ -43,7 +43,7 @@ enum HotkeyAction: UInt32, CaseIterable, Identifiable {
 
     var defaultLabel: String {
         switch self {
-        case .smartCapture: "Left Shift + Right Shift"
+        case .smartCapture: "Tap both Shifts"
         case .toggleRecording: "Hold both Shifts · 0.8s"
         case .togglePanel: "Right Shift × 2"
         default: defaultKey?.label ?? ""
@@ -151,9 +151,11 @@ final class GlobalHotkeyManager {
 
     private var leftShiftDown: Bool = false
     private var rightShiftDown: Bool = false
-    private var bothShiftsLatched: Bool = false
+    private var shiftChord = ShiftChord()
 
     private var shiftHold: Task<Void, Never>?
+    var isRecording: () -> Bool = { false }
+    var onRecordingHint: ((Bool) -> Void)?
     var onToggleRecording: (() -> Void)?
 
     private var rightPressStartTime: TimeInterval = 0
@@ -376,28 +378,19 @@ final class GlobalHotkeyManager {
         startRegisteredHotkeys()
 
         globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            let keyCode = event.keyCode
-            let rawFlags = event.modifierFlags.rawValue
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            Task { @MainActor in
-                self?.handleFlagsChanged(keyCode: keyCode, rawFlags: rawFlags, mods: mods)
-            }
+            // AppKit invokes both event monitors on the main thread. Keep delivery ordered.
+            MainActor.assumeIsolated { self?.handleFlagsChanged(event) }
         }
 
         localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
-            let keyCode = event.keyCode
-            let rawFlags = event.modifierFlags.rawValue
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            self?.handleFlagsChanged(keyCode: keyCode, rawFlags: rawFlags, mods: mods)
+            self?.handleFlagsChanged(event)
             return event
         }
 
         let interruptMask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
 
         globalInterruptMonitor = NSEvent.addGlobalMonitorForEvents(matching: interruptMask) { [weak self] _ in
-            Task { @MainActor in
-                self?.markInterrupted()
-            }
+            MainActor.assumeIsolated { self?.markInterrupted() }
         }
 
         localInterruptMonitor = NSEvent.addLocalMonitorForEvents(matching: interruptMask) { [weak self] event in
@@ -412,6 +405,9 @@ final class GlobalHotkeyManager {
         eventHandler = nil
         settingsMessage = nil
         cancelRecording()
+        shiftChord = ShiftChord()
+        leftShiftDown = false
+        rightShiftDown = false
         if let m = globalFlagsMonitor { NSEvent.removeMonitor(m) }
         if let m = localFlagsMonitor { NSEvent.removeMonitor(m) }
         if let m = globalInterruptMonitor { NSEvent.removeMonitor(m) }
@@ -422,12 +418,46 @@ final class GlobalHotkeyManager {
         localInterruptMonitor = nil
     }
 
+    private func cancelHold() {
+        guard let shiftHold else { return }
+        shiftHold.cancel()
+        self.shiftHold = nil
+        onRecordingHint?(false)
+    }
+
     func markInterrupted() {
-        shiftHold?.cancel()
-        shiftHold = nil
+        shiftChord.interrupt()
+        cancelHold()
+        interruptRightTap()
+    }
+
+    private func interruptRightTap() {
         interruptedSinceLastTap = true
         currentRightPressInterrupted = true
         lastCleanRightTapTime = 0
+    }
+
+    private func handleFlagsChanged(_ event: NSEvent) {
+        handleFlagsChanged(keyCode: event.keyCode, rawFlags: event.modifierFlags.rawValue,
+                           mods: event.modifierFlags, now: event.timestamp)
+    }
+
+    private func beginHold() {
+        guard shortcut(for: .toggleRecording) == nil else { return }
+        let start = ContinuousClock.now
+        shiftHold = Task { [weak self] in
+            do {
+                try await Task.sleep(until: start + .seconds(ShiftChord.tapLimit), clock: .continuous)
+                guard !Task.isCancelled else { return }
+                self?.onRecordingHint?(true)
+                try await Task.sleep(until: start + .seconds(ShiftChord.holdDuration), clock: .continuous)
+            } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.shiftHold = nil
+            self.onRecordingHint?(false)
+            let recording = self.isRecording()
+            if self.shiftChord.completeHold(recording: recording) { self.fire(.toggleRecording) }
+        }
     }
 
     func handleFlagsChanged(
@@ -436,15 +466,6 @@ final class GlobalHotkeyManager {
         mods: NSEvent.ModifierFlags,
         now: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) {
-        // Ignore Caps Lock / Function / NumericPad so Caps Lock ON never breaks double-Shift gestures
-        let blockingModifiers = mods.intersection([.command, .option, .control])
-        if !blockingModifiers.isEmpty {
-            markInterrupted()
-            leftShiftDown = false
-            rightShiftDown = false
-            return
-        }
-
         let prevLeftDown = leftShiftDown
         let prevRightDown = rightShiftDown
 
@@ -463,43 +484,32 @@ final class GlobalHotkeyManager {
             if keyCode == 60 { rightShiftDown = !prevRightDown }
         }
 
-        // Consume the chord until both keys are up, even after an interruption.
-        if leftShiftDown && rightShiftDown {
-            if !bothShiftsLatched {
-                bothShiftsLatched = true
-                markInterrupted()
-                guard recordingAction == nil else { return }
-                if shortcut(for: .toggleRecording) != nil {
-                    if shortcut(for: .smartCapture) == nil { fire(.smartCapture) }
-                    return
-                }
-                let deadline = ContinuousClock.now + .milliseconds(800)
-                shiftHold = Task { [weak self] in
-                    do { try await Task.sleep(until: deadline, clock: .continuous) }
-                    catch { return }
-                    guard !Task.isCancelled, let self else { return }
-                    self.shiftHold = nil
-                    self.fire(.toggleRecording)
-                }
-            }
-            return
-        }
-
-        if bothShiftsLatched {
-            if let shiftHold {
-                shiftHold.cancel()
-                self.shiftHold = nil
-                if shortcut(for: .smartCapture) == nil { fire(.smartCapture) }
-            }
-            if !leftShiftDown && !rightShiftDown {
-                bothShiftsLatched = false
-            }
-            return
-        }
-
-        // Left Shift pressed alone interrupts any Right Shift double-tap sequence
-        if leftShiftDown && !prevLeftDown {
+        let effect = shiftChord.update(left: leftShiftDown, right: rightShiftDown, at: now,
+                                       recording: isRecording())
+        guard recordingAction == nil, mods.intersection([.command, .option, .control]).isEmpty else {
             markInterrupted()
+            return
+        }
+        if !leftShiftDown || !rightShiftDown { cancelHold() }
+        switch effect {
+        case .beginHold:
+            interruptRightTap()
+            beginHold()
+            return
+        case .capture:
+            if shortcut(for: .smartCapture) == nil { fire(.smartCapture) }
+            return
+        case .toggleRecording:
+            if shortcut(for: .toggleRecording) == nil { fire(.toggleRecording) }
+            return
+        case .consume:
+            return
+        case .passThrough:
+            break
+        }
+
+        if leftShiftDown && !prevLeftDown {
+            interruptRightTap()
             return
         }
 

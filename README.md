@@ -36,8 +36,8 @@ Click a shortcut and press a combination that includes **⌘**, **⌃** or **⌥
 
 The examples below use the default shortcuts.
 
-- Tap left and right **Shift** together to capture selected text or a draft from a focused editor. With no suitable text, Eaty opens a screenshot for annotation. Press **⌘↩** to save it directly to the list.
-- Hold both **Shift** keys together for **0.8 seconds** to record the screen under the pointer without audio. Release both, then hold again to stop. The menu bar shows a stop icon while recording. Right-click it to stop, or open **Movies/Eaty** to find the saved MOV files.
+- Tap and release both **Shift** keys within **0.3 seconds** to capture selected text or a draft from a focused editor. With no suitable text, Eaty opens a screenshot for annotation. Press **⌘↩** to save it directly to the list.
+- Hold both **Shift** keys together for **0.8 seconds** to record the screen under the pointer without audio. A progress ring appears before recording starts. Releasing while the ring fills cancels the recording gesture. The menu bar shows the elapsed time. To stop, release both keys and hold them again for **0.8 seconds**, or click the stop icon. While recording, tapping both keys never triggers Smart Capture. Find the MOV files in **Movies/Eaty**.
 - Double-tap **Right Shift** to show or hide the panel. The composer is focused when the shortcut opens Eaty.
 - Use **↑** or **↓** to move the raised focus row without changing any checkmarks. **⌘Return** checks or unchecks that row. To pick the last and third-to-last cards from the composer, press **↑**, **⌘Return**, **↑**, **↑**, **⌘Return**.
 - With no checks, **Return**, **⌘C** and **⌘⌫** use the focused card. With one check, they use the checked card even after focus moves. Clicking a card's body uses just that card.
@@ -58,7 +58,7 @@ The examples below use the default shortcuts.
 
 ## Permissions and storage
 
-Accessibility access lets Eaty inspect selections and focused inputs and paste content. Screen Recording access enables screenshot capture. macOS may also ask for Input Monitoring for the default Shift gestures.
+Accessibility access lets Eaty inspect selections and focused inputs and paste content. Screen Recording access enables screenshots and video recording. macOS may also ask for Input Monitoring for the default Shift gestures.
 
 Eaty retains the original bundle identifier `com.stash.app` and keeps its data in `~/Library/Application Support/Stash/`. The local SQLite file `history.sqlite3` stores the current document and a history of saved changes. Eaty imports any existing `stash.json` as the starting baseline on first launch with history. It continues to export the current document to `stash.json` and `stash.md`, and keeps screenshot PNGs in `shots/` for historical records.
 

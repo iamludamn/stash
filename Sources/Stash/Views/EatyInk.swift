@@ -153,6 +153,7 @@ struct CaptureKeys: View {
     var body: some View {
         HStack(spacing: 7) {
             if label == HotkeyAction.smartCapture.defaultLabel {
+                Text("Tap")
                 cap("Left Shift")
                 Text("+")
                 cap("Right Shift")
@@ -175,6 +176,33 @@ struct CaptureKeys: View {
                     .overlay { shape.strokeBorder(EatyInk.ink, lineWidth: 1) }
                     .shadow(color: EatyInk.ink, radius: 0, y: 1.5)
             }
+    }
+}
+
+struct RecordingHint: View {
+    @State private var progress: CGFloat = 0
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ZStack {
+                Circle().stroke(.white.opacity(0.35), lineWidth: 2)
+                Circle().trim(from: 0, to: progress)
+                    .stroke(.white, lineWidth: 2).rotationEffect(.degrees(-90))
+                Circle().fill(.red).padding(4)
+            }
+            .frame(width: 17, height: 17)
+            Text("Hold to record").font(.system(size: 13, weight: .semibold, design: .rounded))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
+        .background(EatyInk.page(.dark), in: Capsule())
+        .padding(8)
+        .onAppear {
+            withAnimation(.linear(duration: ShiftChord.holdDuration - ShiftChord.tapLimit)) {
+                progress = 1
+            }
+        }
     }
 }
 
