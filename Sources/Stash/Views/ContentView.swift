@@ -142,7 +142,9 @@ struct ContentView: View {
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 QueueScrollView(focus: store.editingNoteID ?? store.keyboardFocusedNoteID) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    // Measure mixed image/text rows before scrolling to the new card.
+                    // Lazy height estimates can oscillate as the composer shrinks.
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(displayedNotes) { note in
                             let completion = isCompleting(note)
                             let isFading = completion && (reduceMotion || fadingNotes.contains(note.id))
