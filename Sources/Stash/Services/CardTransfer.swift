@@ -1,5 +1,19 @@
 import AppKit
 
+// Keep the original PNG available immediately. TIFF can be tens of MB for a
+// screenshot, so convert only when a destination specifically requests it.
+private final class TIFFProvider: NSObject, NSPasteboardItemDataProvider {
+    let png: Data
+    init(_ png: Data) { self.png = png }
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                    provideDataForType type: NSPasteboard.PasteboardType) {
+        if type == .tiff, let tiff = NSImage(data: png)?.tiffRepresentation {
+            item.setData(tiff, forType: type)
+        }
+    }
+}
+
 extension StashStore {
     /// Immutable card and image snapshots shared by Copy, Return and delayed cleanup.
     struct InsertPayload {
@@ -69,12 +83,31 @@ extension StashStore {
             return "<meta charset=\"utf-8\"><div>" + rows.joined(separator: numbered ? "<br>" : "<br><br>") + "</div>"
         }
 
+        // Editors choose one representation. Avoid building two complete
+        // documents (including base64 copies) for a PNG or plain text paste.
+        private final class DocumentProvider: NSObject, NSPasteboardItemDataProvider {
+            let payload: InsertPayload
+            init(_ payload: InsertPayload) { self.payload = payload }
+
+            func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                            provideDataForType type: NSPasteboard.PasteboardType) {
+                switch type {
+                case .html:
+                    item.setString(payload.html, forType: type)
+                case .rtfd:
+                    let rich = payload.richText
+                    if let data = rich.rtfd(from: NSRange(location: 0, length: rich.length)) {
+                        item.setData(data, forType: type)
+                    }
+                default: break
+                }
+            }
+        }
+
         @MainActor static func writeImage(_ png: Data, to board: NSPasteboard) -> Bool {
             let item = NSPasteboardItem()
             guard item.setData(png, forType: .png) else { return false }
-            if let tiff = NSImage(data: png)?.tiffRepresentation {
-                item.setData(tiff, forType: .tiff)
-            }
+            item.setDataProvider(TIFFProvider(png), forTypes: [.tiff])
             board.clearContents()
             return board.writeObjects([item])
         }
@@ -88,10 +121,7 @@ extension StashStore {
             var items = [first]
             let plain = text
             if !images.isEmpty {
-                let rich = richText
-                guard let data = rich.rtfd(from: NSRange(location: 0, length: rich.length)),
-                      first.setData(data, forType: .rtfd),
-                      first.setString(html, forType: .html) else { return false }
+                guard first.setDataProvider(DocumentProvider(self), forTypes: [.rtfd, .html]) else { return false }
                 for (index, image) in notes.compactMap({ images[$0.id] }).enumerated() {
                     let item = index == 0 ? first : NSPasteboardItem()
                     guard item.setData(image, forType: .png) else { return false }

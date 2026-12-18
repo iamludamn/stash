@@ -70,7 +70,7 @@ final class StashStore {
     let markdownFileURL: URL
 
     private let changeHistory: LocalChangeHistory
-    private var storageRevision: Int64 = 0
+    @ObservationIgnored private var savedSnapshot: LocalChangeHistory.Snapshot?
 
     private struct UndoEntry {
         let before: StashDocument
@@ -111,8 +111,8 @@ final class StashStore {
                 }
             }
             document = snapshot.document
-            storageRevision = snapshot.revision
-            writeExports()
+            savedSnapshot = snapshot
+            writeExports(snapshot, skipUnchanged: true)
         } catch {
             isStorageCorrupted = true
             storageErrorMessage = error.localizedDescription
@@ -121,17 +121,16 @@ final class StashStore {
     }
 
     var visibleNotes: [StashNote] {
-        document.notes.filter { note in
-            showCompleted || !note.isDone
-        }
+        showCompleted ? document.notes : document.notes.filter { !$0.isDone }
     }
 
     var orderedVisibleNoteIDs: [UUID] {
-        visibleNotes.map(\.id)
+        let all = showCompleted
+        return document.notes.compactMap { all || !$0.isDone ? $0.id : nil }
     }
 
     var completedCount: Int {
-        document.notes.filter(\.isDone).count
+        document.notes.count(where: \.isDone)
     }
 
     // MARK: - Longer-Term Shelf Items
@@ -141,7 +140,7 @@ final class StashStore {
     }
 
     var completedTodoCount: Int {
-        document.todos.filter(\.isDone).count
+        document.todos.count(where: \.isDone)
     }
 
     func showPage(_ page: PanelPage, focusComposer: Bool = false) {
@@ -304,9 +303,12 @@ final class StashStore {
         }
         let data = board.availableType(from: types).flatMap { board.data(forType: $0) }
             ?? file.flatMap { try? Data(contentsOf: $0) }
-        guard let data, let bitmap = NSBitmapImageRep(data: data),
-              let png = bitmap.representation(using: .png, properties: [:]),
-              let preview = NSImage(data: png) else {
+        let png = data.flatMap { bytes -> Data? in
+            guard let bitmap = NSBitmapImageRep(data: bytes) else { return nil }
+            if bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) { return bytes }
+            return bitmap.representation(using: .png, properties: [:])
+        }
+        guard let png, let preview = NSImage(data: png) else {
             flashStatus("Couldn't read image")
             return true
         }
@@ -536,7 +538,7 @@ final class StashStore {
     }
 
     func selectNote(_ id: UUID, additive: Bool = false, range: Bool = false) {
-        guard orderedVisibleNoteIDs.contains(id) else { return }
+        guard let note = note(for: id), showCompleted || !note.isDone else { return }
         let anchor = lastSelectedNoteID
         focusNote(id)
         if range, let anchor {
@@ -899,7 +901,15 @@ final class StashStore {
     }
 
     func selectedNotesInOrder() -> [StashNote] {
-        visibleNotes.filter { selectedNoteIDs.contains($0.id) }
+        let selected = selectedNoteIDs
+        if selected.count == 1, let id = selected.first { return visibleNote(withID: id) }
+        let all = showCompleted
+        return document.notes.filter { (all || !$0.isDone) && selected.contains($0.id) }
+    }
+
+    private func visibleNote(withID id: UUID) -> [StashNote] {
+        guard let note = note(for: id), showCompleted || !note.isDone else { return [] }
+        return [note]
     }
 
     /// Copy, delete and insert use explicit checks first. Never substitute an
@@ -907,7 +917,7 @@ final class StashStore {
     var actionNotes: [StashNote] {
         guard panelPage == .stash else { return [] }
         if !selectedNoteIDs.isEmpty { return selectedNotesInOrder() }
-        return visibleNotes.filter { $0.id == keyboardFocusedNoteID }
+        return keyboardFocusedNoteID.map(visibleNote(withID:)) ?? []
     }
 
     private static func canNumber(_ notes: [StashNote]) -> Bool {
@@ -952,7 +962,7 @@ final class StashStore {
     }
 
     func payloadForInsert(noteID: UUID? = nil) -> InsertPayload? {
-        let notes = noteID.map { id in visibleNotes.filter { $0.id == id } } ?? actionNotes
+        let notes = noteID.map(visibleNote(withID:)) ?? actionNotes
         return prepareTransfer(notes, numbered: false)
     }
 
@@ -1165,23 +1175,25 @@ final class StashStore {
             flashStatus("Storage locked — original files preserved")
             return false
         }
+        guard let savedSnapshot else { return false }
         do {
-            storageRevision = try changeHistory.save(document, expecting: storageRevision, action: action)
+            let committed = try changeHistory.save(document, expecting: savedSnapshot, action: action)
+            self.savedSnapshot = committed
+            writeExports(committed)
         } catch {
             return false
         }
-        writeExports()
         return true
     }
 
-    private func writeExports() {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let json = try? encoder.encode(document) {
-            try? json.write(to: jsonFileURL, options: .atomic)
+    private func writeExports(_ snapshot: LocalChangeHistory.Snapshot, skipUnchanged: Bool = false) {
+        func export(_ text: String, to url: URL) {
+            let data = Data(text.utf8)
+            if skipUnchanged, (try? Data(contentsOf: url, options: .mappedIfSafe)) == data { return }
+            try? data.write(to: url, options: .atomic)
         }
-        let markdown = MarkdownHelper.exportMarkdown(document: document)
-        try? markdown.write(to: markdownFileURL, atomically: true, encoding: .utf8)
+        export(snapshot.encoded, to: jsonFileURL)
+        export(MarkdownHelper.exportMarkdown(document: snapshot.document), to: markdownFileURL)
     }
 
     func flashStatus(_ message: String) {

@@ -40,7 +40,7 @@ final class AccessibilityBridge {
     private(set) var lastExternalApp: NSRunningApplication?
     private var lastExternalTarget: ExternalTargetSnapshot?
     private var appActivationObserver: NSObjectProtocol?
-    private var enhancedPIDs: Set<pid_t> = []
+    private let enhancedApps = NSHashTable<NSRunningApplication>.weakObjects()
     private var clipboardTailTask: Task<Void, Never>?
     var onExternalAppActivated: (() -> Void)?
 
@@ -84,8 +84,11 @@ final class AccessibilityBridge {
 
     private func handleAppActivated(_ app: NSRunningApplication) {
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        guard app.processIdentifier != ownPID else { return }
-        recordExternalApp(app)
+        guard app.processIdentifier != ownPID, app.isActive else { return }
+        // The panel takes a fresh snapshot when it opens. While hidden, avoid
+        // querying another process or enabling its accessibility tree.
+        lastExternalApp = app
+        lastExternalTarget = nil
         onExternalAppActivated?()
     }
 
@@ -135,8 +138,8 @@ final class AccessibilityBridge {
     func enableElectronAccessibilityIfNeeded(for app: NSRunningApplication) -> Bool {
         guard AXIsProcessTrusted() else { return false }
         let pid = app.processIdentifier
-        guard !enhancedPIDs.contains(pid) else { return false }
-        enhancedPIDs.insert(pid)
+        guard !enhancedApps.contains(app) else { return false }
+        enhancedApps.add(app)
 
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
@@ -1102,15 +1105,11 @@ final class AccessibilityBridge {
         try? await Task.sleep(for: .milliseconds(90))
 
         let postCopyChangeCount = pb.changeCount
-        if postCopyChangeCount != previousChangeCount,
-           let captured = pb.string(forType: .string),
-           !captured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            Self.restorePasteboardIfOwned(pb, items: savedItems, expectedChangeCount: postCopyChangeCount)
-            return captured
-        } else {
-            Self.restorePasteboardIfOwned(pb, items: savedItems, expectedChangeCount: postCopyChangeCount)
-            return nil
-        }
+        guard postCopyChangeCount != previousChangeCount else { return nil }
+        defer { Self.restorePasteboardIfOwned(pb, items: savedItems, expectedChangeCount: postCopyChangeCount) }
+        guard let captured = pb.string(forType: .string),
+              !captured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return captured
     }
 
     @discardableResult

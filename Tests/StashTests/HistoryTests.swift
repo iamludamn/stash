@@ -126,6 +126,19 @@ struct HistoryTests {
         }
     }
 
+    @Test func replacedSnapshotWithSameRevisionCannotBeOverwritten() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        try #require(store.appendNote(content: "Original", sourceApp: nil) != nil)
+        try withDatabase(in: directory) { db in
+            let sql = "UPDATE current_state SET document_json = replace(document_json, 'Original', 'External')"
+            try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        }
+        #expect(store.appendNote(content: "Stale", sourceApp: nil) == nil)
+        #expect(StashStore(storageDirectory: directory).document.notes.first?.content == "External")
+    }
+
     @Test func failedOrStaleWritesDoNotCommitDocumentOrHistory() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

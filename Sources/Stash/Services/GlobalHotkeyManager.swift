@@ -227,6 +227,7 @@ final class GlobalHotkeyManager {
         unregister(action)
         panelKeys[action] = nil
         defaults.removeObject(forKey: action.defaultsKey)
+        if action.isGlobal, eventHandler != nil { updateShiftMonitors() }
         settingsMessage = nil
         cancelRecording()
     }
@@ -263,6 +264,7 @@ final class GlobalHotkeyManager {
             panelKeys[action] = key
         }
         defaults.set(try? JSONEncoder().encode(key), forKey: action.defaultsKey)
+        if action.isGlobal { updateShiftMonitors() }
         settingsMessage = nil
         cancelRecording()
     }
@@ -376,7 +378,15 @@ final class GlobalHotkeyManager {
     func start() {
         stop()
         startRegisteredHotkeys()
+        updateShiftMonitors()
+    }
 
+    private func updateShiftMonitors() {
+        if HotkeyAction.allCases.allSatisfy({ !$0.isGlobal || registrations[$0] != nil }) {
+            stopShiftMonitors()
+            return
+        }
+        guard localFlagsMonitor == nil else { return }
         globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             // AppKit invokes both event monitors on the main thread. Keep delivery ordered.
             MainActor.assumeIsolated { self?.handleFlagsChanged(event) }
@@ -405,6 +415,10 @@ final class GlobalHotkeyManager {
         eventHandler = nil
         settingsMessage = nil
         cancelRecording()
+        stopShiftMonitors()
+    }
+
+    private func stopShiftMonitors() {
         shiftChord = ShiftChord()
         leftShiftDown = false
         rightShiftDown = false

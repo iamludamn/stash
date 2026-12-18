@@ -63,7 +63,7 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         }
         bridge.onExternalAppActivated = { [weak self] in
             guard let self, self.panelController.panel.isVisible else { return }
-            self.store.pasteTargetName = self.bridge.capturedPasteTargetName
+            self.capturePanelTarget()
         }
         setupStatusItem()
         setupHotkeys()

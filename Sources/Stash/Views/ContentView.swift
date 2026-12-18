@@ -37,9 +37,9 @@ struct ContentView: View {
     }
 
     private var displayedNotes: [StashNote] {
-        store.document.notes.filter {
-            store.showCompleted || !$0.isDone || isCompleting($0)
-        }
+        if store.showCompleted { return store.document.notes }
+        let completing = store.completingNotes
+        return store.document.notes.filter { !$0.isDone || completing[$0.id] == $0.updatedAt }
     }
 
     var body: some View {
@@ -139,20 +139,22 @@ struct ContentView: View {
 
     private func stashPage(width: CGFloat) -> some View {
         let numbers = store.selectionNumbers
+        let notes = displayedNotes
+        let previewKey = hotkeys.shortcutLabel(for: .preview)
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 QueueScrollView(focus: store.editingNoteID ?? store.keyboardFocusedNoteID) {
                     // Measure mixed image/text rows before scrolling to the new card.
                     // Lazy height estimates can oscillate as the composer shrinks.
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(displayedNotes) { note in
+                        ForEach(notes) { note in
                             let completion = isCompleting(note)
                             let isFading = completion && (reduceMotion || fadingNotes.contains(note.id))
                             CompletingRowLayout(progress: isFading && !reduceMotion ? 1 : 0) {
                                 NoteCardView(
                                     note: note,
-                                    imageURL: store.imageURL(for: note),
-                                    previewKey: hotkeys.shortcutLabel(for: .preview),
+                                    imageURL: note.imagePath.map { store.shotsDirectory.appendingPathComponent($0) },
+                                    previewKey: previewKey,
                                     isSelected: store.selectedNoteIDs.contains(note.id),
                                     selectionNumber: numbers[note.id],
                                     isExpanded: store.expandedNoteIDs.contains(note.id),
@@ -181,7 +183,7 @@ struct ContentView: View {
                             .transition(rowTransition)
                             .id(note.id)
                         }
-                        if displayedNotes.isEmpty {
+                        if notes.isEmpty {
                             emptyState
                                 .padding(.bottom, QueueLayout.rowSpacing)
                                 .transition(.opacity)
@@ -486,9 +488,10 @@ struct ContentView: View {
                                     onExecuteActionItem(item.id)
                                 } label: {
                                     HStack(spacing: 8) {
-                                        if let removed, let url = store.imageURL(for: removed[index]),
-                                           let image = NSImage(contentsOf: url) {
-                                            Image(nsImage: image).resizable().scaledToFit().frame(width: 24, height: 22)
+                                        if let removed, let path = removed[index].imagePath {
+                                            let url = store.shotsDirectory.appendingPathComponent(path)
+                                            CardThumbnail(url: url, maxHeight: 22, maxWidth: 24)
+                                                .id(url).frame(width: 24, height: 22)
                                         } else {
                                             Image(systemName: item.systemImage)
                                                 .font(.system(size: 12, weight: .medium))
@@ -709,11 +712,25 @@ private struct CompletingRowLayout: Layout {
 }
 
 // Honor explicit Markdown and preserve plain text without guessing its source or purpose.
-private func queueTypography(_ text: String) -> AttributedString {
+@MainActor private final class FormattedCard {
+    static let cache: NSCache<NSString, FormattedCard> = {
+        let cache = NSCache<NSString, FormattedCard>()
+        cache.countLimit = 512
+        cache.totalCostLimit = 2 * 1024 * 1024
+        return cache
+    }()
+    let value: AttributedString
+    init(_ value: AttributedString) { self.value = value }
+}
+
+@MainActor func queueTypography(_ text: String) -> AttributedString {
+    let key = text as NSString
+    if let cached = FormattedCard.cache.object(forKey: key) { return cached.value }
     var result = MarkdownHelper.attributedString(for: text)
     for run in result.runs where run.inlinePresentationIntent?.contains(.code) == true {
         result[run.range].font = .system(size: 12.5, design: .monospaced)
     }
+    FormattedCard.cache.setObject(FormattedCard(result), forKey: key, cost: text.utf8.count + result.runs.count * 128)
     return result
 }
 
@@ -845,11 +862,9 @@ private struct NoteCardView: View {
                             .foregroundStyle(EatyInk.secondaryInk)
                     }
 
-                    if let imageURL, let nsImage = NSImage(contentsOf: imageURL) {
-                        Image(nsImage: nsImage)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(maxHeight: isExpanded ? 260 : 116)
+                    if let imageURL {
+                        CardThumbnail(url: imageURL, maxHeight: isExpanded ? 260 : 116, maxWidth: 560)
+                            .id(imageURL)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)

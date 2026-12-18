@@ -8,6 +8,7 @@ struct LocalChangeHistory {
     struct Snapshot {
         let document: StashDocument
         let revision: Int64
+        let encoded: String
     }
 
     private enum StorageError: LocalizedError {
@@ -66,31 +67,42 @@ struct LocalChangeHistory {
                 let changes = try changes(from: StashDocument(), to: document)
                 let revision = changes.isEmpty ? 0 : try record(db, action: "Imported baseline", changes: changes)
 
+                let encoded = try json(document)
                 try statement(db, "INSERT INTO current_state VALUES (1, ?, ?)") { query in
                     sqlite3_bind_int64(query, 1, revision)
-                    try bind(try json(document), to: query, at: 2, db: db)
+                    try bind(encoded, to: query, at: 2, db: db)
                     try finish(query, db: db)
                 }
-                return Snapshot(document: document, revision: revision)
+                return Snapshot(document: document, revision: revision, encoded: encoded)
             }
         }
     }
 
-    func save(_ document: StashDocument, expecting revision: Int64, action: String) throws -> Int64 {
+    func save(_ document: StashDocument, expecting snapshot: Snapshot, action: String) throws -> Snapshot {
         try withDatabase(create: false) { db in
             try transaction(db) {
-                guard let snapshot = try readSnapshot(db) else { throw StorageError.missingSnapshot }
-                guard snapshot.revision == revision else { throw StorageError.staleRevision }
+                // Reuse the decoded document only if the database still contains
+                // exactly the snapshot we loaded, including after a file replacement.
+                try statement(db, "SELECT 1 FROM current_state WHERE singleton = 1 AND revision = ? AND document_json = ?") { query in
+                    sqlite3_bind_int64(query, 1, snapshot.revision)
+                    try bind(snapshot.encoded, to: query, at: 2, db: db)
+                    switch sqlite3_step(query) {
+                    case SQLITE_ROW: break
+                    case SQLITE_DONE: throw StorageError.staleRevision
+                    default: throw error(db)
+                    }
+                }
                 let changes = try changes(from: snapshot.document, to: document)
-                guard !changes.isEmpty else { return revision }
+                guard !changes.isEmpty else { return snapshot }
+                let encoded = try json(document)
 
                 let newRevision = try record(db, action: action, changes: changes)
                 try statement(db, "UPDATE current_state SET revision = ?, document_json = ? WHERE singleton = 1") { query in
                     sqlite3_bind_int64(query, 1, newRevision)
-                    try bind(try json(document), to: query, at: 2, db: db)
+                    try bind(encoded, to: query, at: 2, db: db)
                     try finish(query, db: db)
                 }
-                return newRevision
+                return Snapshot(document: document, revision: newRevision, encoded: encoded)
             }
         }
     }
@@ -143,7 +155,7 @@ struct LocalChangeHistory {
                 guard let raw = sqlite3_column_text(query, 1) else { throw StorageError.missingSnapshot }
                 let bytes = Data(bytes: raw, count: Int(sqlite3_column_bytes(query, 1)))
                 return Snapshot(document: try JSONDecoder().decode(StashDocument.self, from: bytes),
-                                revision: sqlite3_column_int64(query, 0))
+                                revision: sqlite3_column_int64(query, 0), encoded: String(decoding: bytes, as: UTF8.self))
             case SQLITE_DONE: return nil
             default: throw error(db)
             }
@@ -206,7 +218,9 @@ struct LocalChangeHistory {
     }
 
     private func json(_ document: StashDocument) throws -> String {
-        String(decoding: try JSONEncoder().encode(document), as: UTF8.self)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return String(decoding: try encoder.encode(document), as: UTF8.self)
     }
 
     private func withDatabase<T>(create: Bool, _ body: (OpaquePointer) throws -> T) throws -> T {

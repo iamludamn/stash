@@ -70,6 +70,22 @@ struct CardTransferTests {
         return try #require(store.payloadForReturn())
     }
 
+    @Test func deferredFormatsUseTheCopiedSnapshotAfterCardsChange() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let image = try testPNG(width: 8)
+        let note = try #require(store.appendScreenshot(pngData: image, caption: "Original"))
+        store.selectNote(note.id)
+        autoreleasepool { store.copyNotes(asList: false, to: board) }
+        let edited = try testPNG(width: 16)
+        #expect(store.replaceScreenshot(noteID: note.id, pngData: edited, caption: "Edited"))
+        #expect(board.data(forType: .png) == image)
+        #expect(board.string(forType: .html)?.contains("Original") == true)
+        #expect(board.data(forType: .rtfd) != nil)
+    }
+
     @Test func numberedPasteboardSupportsRichEditorsAndSeparateImages() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let board = NSPasteboard.withUniqueName()
