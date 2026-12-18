@@ -22,6 +22,7 @@ enum SmartCaptureOutcome: Sendable {
 
 enum PasteOutcome: Sendable {
     case inserted(appName: String)
+    case sentImage(appName: String)
     case unconfirmed
     case copiedWithoutInput
     case incomplete
@@ -993,10 +994,11 @@ final class AccessibilityBridge {
                 board.clearContents()
                 success = board.setString(text, forType: .string)
             case .image(let data):
-                board.clearContents()
-                success = board.setData(data, forType: .png)
-                if payload.notes.count == 1, let tiff = NSImage(data: data)?.tiffRepresentation {
-                    board.setData(tiff, forType: .tiff)
+                if payload.notes.count == 1 {
+                    success = StashStore.InsertPayload.writeImage(data, to: board)
+                } else {
+                    board.clearContents()
+                    success = board.setData(data, forType: .png)
                 }
             }
             owned = board.changeCount
@@ -1008,9 +1010,15 @@ final class AccessibilityBridge {
         if !payload.images.isEmpty {
             // T3 stores attachments separately. The text field cannot confirm
             // that every upload arrived, even if its numbered text matches.
-            guard !payload.usesSeparateAttachments(in: bundleID),
-                  let inserted = receipt(), payload.matchesInsertion(inserted) else { return .unconfirmed }
-            guard focused(), board.changeCount == owned else { return .incomplete }
+            guard !payload.usesSeparateAttachments(in: bundleID) else { return .unconfirmed }
+            let inserted = receipt()
+            guard !Task.isCancelled, focused(), board.changeCount == owned else { return .incomplete }
+            // An attachment tray can accept a single image without moving the caret.
+            // Distinguish dispatch from verified insertion, and reject contrary evidence.
+            if inserted == nil, payload.imageData != nil, payload.text.isEmpty {
+                return .sentImage(appName: appName)
+            }
+            guard let inserted, payload.matchesInsertion(inserted) else { return .unconfirmed }
         }
         return .inserted(appName: appName)
     }

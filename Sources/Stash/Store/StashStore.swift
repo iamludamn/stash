@@ -447,14 +447,16 @@ final class StashStore {
         return try? Data(contentsOf: url)
     }
 
-    func copyImageData(_ pngData: Data) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setData(pngData, forType: .png)
-        if let nsImg = NSImage(data: pngData), let tiff = nsImg.tiffRepresentation {
-            pb.setData(tiff, forType: .tiff)
+    func copyImage(for note: StashNote, to board: NSPasteboard = .general) {
+        guard let data = imageData(for: note), NSBitmapImageRep(data: data) != nil else {
+            flashStatus("Screenshot unavailable — cards kept")
+            return
         }
-        flashStatus("Copied image")
+        copyImageData(data, to: board)
+    }
+
+    func copyImageData(_ pngData: Data, to board: NSPasteboard = .general) {
+        flashStatus(InsertPayload.writeImage(pngData, to: board) ? "Copied image" : "Couldn't copy image")
     }
 
     private static func makeShotFilename() -> String {

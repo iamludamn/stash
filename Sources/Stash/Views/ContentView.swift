@@ -165,6 +165,7 @@ struct ContentView: View {
                                     },
                                     onInsert: { onInsertNote(note.id) },
                                     onPlay: { onReviewRecording(note) },
+                                    onCopyImage: { store.copyImage(for: note) },
                                     onCommitEdit: { store.commitInlineEdit() },
                                     onCancelEdit: { store.cancelInlineEdit() }
                                 )
@@ -741,6 +742,7 @@ private struct NoteCardView: View {
     let onSelect: (NSEvent.ModifierFlags) -> Void
     let onInsert: () -> Void
     let onPlay: () -> Void
+    let onCopyImage: () -> Void
     let onCommitEdit: () -> Void
     let onCancelEdit: () -> Void
 
@@ -764,6 +766,9 @@ private struct NoteCardView: View {
                     cardContent
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    if imageURL != nil { Button("Copy Image", action: onCopyImage) }
+                }
                 .accessibilityHint("Pastes and removes this card, or copies and keeps it if there is no input. Hold \(previewKey) to preview.")
             }
         }

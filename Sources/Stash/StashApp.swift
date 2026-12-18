@@ -283,6 +283,11 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         let plain = mods.isEmpty && !shiftHeld
         let isVerticalArrow = event.keyCode == 126 || event.keyCode == 125
         if store.previewNoteID != nil, let key = hotkeyManager.shortcut(for: .preview) {
+            if mods == .command, !shiftHeld, event.charactersIgnoringModifiers?.lowercased() == "c",
+               let preview = store.preview, preview.image != nil {
+                if !event.isARepeat { store.copyImage(for: preview.note) }
+                return true
+            }
             if key.keyCode == event.keyCode { return true }
             if key.matchesModifiers(event.modifierFlags) && isVerticalArrow {
                 store.stepPreview(up: event.keyCode == 126)
@@ -719,6 +724,11 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] outcome in
             guard let self else { return }
             switch outcome {
+            case .sentImage(let name):
+                let unchanged = self.store.unchangedIDs(afterSending: payload)
+                let removed = !unchanged.isEmpty && self.store.deleteNotes(unchanged, action: "Inserted")
+                let detail = removed ? "Restore in Recently Removed" : "Card kept"
+                self.panelController.showCapturedHUD(text: "Sent image to \(name) · \(detail)", event: .paste)
             case .inserted(let name):
                 let unchanged = self.store.unchangedIDs(afterSending: payload)
                 if !unchanged.isEmpty, self.store.deleteNotes(unchanged, action: "Inserted") {
@@ -752,6 +762,8 @@ final class StashAppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] outcome in
             guard let self else { return }
             switch outcome {
+            case .sentImage(let name):
+                self.panelController.showCapturedHUD(text: "Sent image to \(name) · Card kept")
             case .inserted(let targetName):
                 self.store.toggleDone(ids: self.store.unchangedIDs(afterSending: payload))
                 self.panelController.showCapturedHUD(text: "Inserted → \(targetName)")

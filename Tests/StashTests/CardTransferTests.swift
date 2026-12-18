@@ -16,6 +16,52 @@ func testPNG(width: Int) throws -> Data {
 
 @MainActor
 struct CardTransferTests {
+    @Test func singleImageCopiesAsAnImageAndSendsWithoutAnInlineReceipt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let png = try testPNG(width: 4)
+        let note = try #require(store.appendScreenshot(pngData: png, caption: ""))
+        store.selectNote(note.id)
+        store.copyNotes(asList: false, to: board)
+        #expect(board.data(forType: .png) == png)
+        #expect(board.data(forType: .tiff) != nil)
+        #expect(board.availableType(from: [.rtfd, .html, .string]) == nil)
+        #expect(store.document.notes == [note])
+        let payload = try #require(store.payloadForReturn())
+        let result = await AccessibilityBridge.deliver(payload, to: board, bundleID: "com.t3tools.t3code",
+            appName: "T3", focused: { true }, paste: { board.data(forType: .png) == png }, receipt: { nil })
+        guard case .sentImage = result else { Issue.record("Expected image dispatch"); return }
+        #expect(store.deleteNotes(store.unchangedIDs(afterSending: payload), action: "Inserted"))
+        #expect(store.visibleNotes.isEmpty)
+        store.showRecentlyRemoved()
+        #expect(store.restoreRemovedNote(note.id))
+        #expect(store.imageData(for: note) == png)
+    }
+
+    @Test func imageDispatchRequiresUninterruptedPasteAndNoContraryReceipt() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally(); try? FileManager.default.removeItem(at: directory) }
+        let store = StashStore(storageDirectory: directory)
+        let png = try testPNG(width: 4)
+        for caption in ["", "Caption"] {
+            let note = try #require(store.appendScreenshot(pngData: png, caption: caption))
+            let payload = try #require(store.payloadForInsert(noteID: note.id))
+            store.copyImage(for: note, to: board)
+            #expect(board.data(forType: .png) == png)
+            #expect(board.availableType(from: [.rtfd, .html, .string]) == nil)
+            let interrupted = await AccessibilityBridge.deliver(payload, to: board, bundleID: nil,
+                appName: "Editor", focused: { true }, paste: { false }, receipt: { nil })
+            guard case .incomplete = interrupted else { Issue.record("Failed dispatch"); return }
+            let result = await AccessibilityBridge.deliver(payload, to: board, bundleID: nil,
+                appName: "Editor", focused: { true }, paste: { true },
+                receipt: { caption.isEmpty ? NSAttributedString(string: "unexpected") : nil })
+            guard case .unconfirmed = result else { Issue.record("Expected cards kept"); return }
+        }
+    }
+
     private func sample(_ store: StashStore) throws -> StashStore.InsertPayload {
         store.appendScreenshot(pngData: try testPNG(width: 2), caption: "A <&>\n图")
         store.appendNote(content: "Middle", sourceApp: nil)

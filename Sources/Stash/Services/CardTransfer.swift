@@ -69,9 +69,21 @@ extension StashStore {
             return "<meta charset=\"utf-8\"><div>" + rows.joined(separator: numbered ? "<br>" : "<br><br>") + "</div>"
         }
 
+        @MainActor static func writeImage(_ png: Data, to board: NSPasteboard) -> Bool {
+            let item = NSPasteboardItem()
+            guard item.setData(png, forType: .png) else { return false }
+            if let tiff = NSImage(data: png)?.tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
+            }
+            board.clearContents()
+            return board.writeObjects([item])
+        }
+
         /// Put the entire document on the first item. Image-only receivers
         /// enumerate the same ordered items as standalone PNGs.
         @MainActor func write(to board: NSPasteboard) -> Bool {
+            // Some editors prefer the rich document over its embedded image.
+            if let imageData, text.isEmpty { return Self.writeImage(imageData, to: board) }
             let first = NSPasteboardItem()
             var items = [first]
             let plain = text
